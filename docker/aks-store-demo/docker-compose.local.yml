@@ -1,0 +1,217 @@
+# docker-compose.local.yml — AKS Store Demo, local developer environment
+#
+# PURPOSE: Full local dev loop — no Azure dependencies required.
+# Spins up in-cluster RabbitMQ + MongoDB (same as Rancher/on-prem baseline),
+# builds each service from source, and includes load simulators.
+#
+# Source code location: clone aks-store-demo next to this file:
+#   git clone https://github.com/Azure-Samples/aks-store-demo ../../../aks-store-demo-src
+#   docker compose -f docker-compose.local.yml up --build
+#
+# OR set AKS_STORE_SRC env var to override the path:
+#   AKS_STORE_SRC=/path/to/aks-store-demo docker compose -f docker-compose.local.yml up --build
+
+x-src: &src ${AKS_STORE_SRC:-../../../aks-store-demo-src}
+
+services:
+  # ── Infrastructure ─────────────────────────────────────────────────────────
+  mongodb:
+    image: mongo:6.0.6
+    container_name: mongo
+    restart: always
+    ports:
+      - "27017:27017"
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.runCommand('ping').ok"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    networks:
+      - backend_services
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: rabbitmq
+    restart: always
+    environment:
+      RABBITMQ_DEFAULT_USER: username
+      RABBITMQ_DEFAULT_PASS: password
+    ports:
+      - "15672:15672"
+      - "5672:5672"
+    healthcheck:
+      test: ["CMD", "rabbitmqctl", "status"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    volumes:
+      - ./rabbitmq_enabled_plugins:/etc/rabbitmq/enabled_plugins
+    networks:
+      - backend_services
+
+  # ── Application services (built from source using our tuned Dockerfiles) ──
+  order-service:
+    build:
+      context: *src/src/order-service
+      dockerfile: ${PWD}/order-service/Dockerfile    # use our hardened Dockerfile
+    container_name: order-service
+    restart: always
+    ports:
+      - "3000:3000"
+    environment:
+      ORDER_QUEUE_HOSTNAME: rabbitmq
+      ORDER_QUEUE_PORT: "5672"
+      ORDER_QUEUE_TRANSPORT: ""
+      ORDER_QUEUE_USERNAME: username
+      ORDER_QUEUE_PASSWORD: password
+      ORDER_QUEUE_NAME: orders
+      ORDER_QUEUE_RECONNECT_LIMIT: "3"
+    healthcheck:
+      test: ["CMD", "wget", "-O", "/dev/null", "-q", "http://localhost:3000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - backend_services
+
+  makeline-service:
+    build:
+      context: *src/src/makeline-service
+      dockerfile: ${PWD}/makeline-service/Dockerfile
+    container_name: makeline-service
+    restart: always
+    ports:
+      - "3001:3001"
+    environment:
+      ORDER_QUEUE_URI: "amqp://rabbitmq:5672"
+      ORDER_QUEUE_USERNAME: username
+      ORDER_QUEUE_PASSWORD: password
+      ORDER_QUEUE_NAME: orders
+      ORDER_DB_URI: "mongodb://mongodb:27017"
+      ORDER_DB_NAME: orderdb
+      ORDER_DB_COLLECTION_NAME: orders
+    healthcheck:
+      test: ["CMD", "wget", "-O", "/dev/null", "-q", "http://localhost:3001/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+    networks:
+      - backend_services
+
+  product-service:
+    build:
+      context: *src/src/product-service
+      dockerfile: ${PWD}/product-service/Dockerfile
+    container_name: product-service
+    restart: always
+    ports:
+      - "3002:3002"
+    environment:
+      AI_SERVICE_URL: "http://ai-service:5001/"
+    healthcheck:
+      test: ["CMD", "wget", "-O", "/dev/null", "-q", "http://localhost:3002/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    networks:
+      - backend_services
+
+  ai-service:
+    build:
+      context: *src/src/ai-service
+      dockerfile: ${PWD}/ai-service/Dockerfile
+    container_name: ai-service
+    restart: always
+    ports:
+      - "5001:5001"
+    environment:
+      # For local dev, set USE_AZURE_OPENAI=False to use a mock / stub
+      USE_AZURE_OPENAI: "False"
+      OPENAI_API_KEY: ""
+    healthcheck:
+      test: ["CMD", "wget", "-O", "/dev/null", "-q", "http://localhost:5001/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 15s
+    networks:
+      - backend_services
+
+  store-front:
+    build:
+      context: *src/src/store-front
+      dockerfile: ${PWD}/store-front/Dockerfile
+    container_name: store-front
+    restart: always
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-O", "/dev/null", "-q", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    depends_on:
+      - product-service
+      - order-service
+    networks:
+      - backend_services
+
+  store-admin:
+    build:
+      context: *src/src/store-admin
+      dockerfile: ${PWD}/store-admin/Dockerfile
+    container_name: store-admin
+    restart: always
+    ports:
+      - "8081:8081"
+    healthcheck:
+      test: ["CMD", "wget", "-O", "/dev/null", "-q", "http://localhost:8081/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    depends_on:
+      - product-service
+      - makeline-service
+    networks:
+      - backend_services
+
+  # ── Load simulators (local dev only) ──────────────────────────────────────
+  virtual-customer:
+    build:
+      context: *src/src/virtual-customer
+    container_name: virtual-customer
+    restart: always
+    environment:
+      ORDER_SERVICE_URL: "http://order-service:3000/"
+      ORDERS_PER_HOUR: "30"
+    depends_on:
+      order-service:
+        condition: service_healthy
+    networks:
+      - backend_services
+
+  virtual-worker:
+    build:
+      context: *src/src/virtual-worker
+    container_name: virtual-worker
+    restart: always
+    environment:
+      MAKELINE_SERVICE_URL: "http://makeline-service:3001"
+      ORDERS_PER_HOUR: "20"
+    depends_on:
+      makeline-service:
+        condition: service_healthy
+    networks:
+      - backend_services
+
+networks:
+  backend_services:
+    driver: bridge

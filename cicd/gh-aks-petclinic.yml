@@ -1,0 +1,142 @@
+
+name: build-deploy-aks
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  id-token: write      # required for OIDC federation
+  contents: read
+
+env:
+  ACR_NAME: aksmigrationlab
+  ACR_LOGIN_SERVER: aksmigrationlab.azurecr.io
+  IMAGE_NAME: petclinic
+  CLUSTER_RG: aksmigrationlab-prod-rg
+  CLUSTER_NAME: aksmigrationlab-prod-aks
+  NAMESPACE: petclinic
+  CHART_DIR: kubernetes/helm/petclinic
+
+jobs:
+  # ---------------------------------------------------------------------------
+  build-scan-push:
+    runs-on: ubuntu-latest
+    outputs:
+      image_tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: meta
+        run: echo "tag=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id:       ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id:       ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: ACR login (token, no password)
+        run: az acr login --name "${{ env.ACR_NAME }}"
+
+      # Build to the local daemon first so we can scan BEFORE pushing.
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          load: true
+          tags: ${{ env.ACR_LOGIN_SERVER }}/${{ env.IMAGE_NAME }}:${{ steps.meta.outputs.tag }}
+
+      - name: Trivy scan (gate on HIGH/CRITICAL)
+        uses: aquasecurity/trivy-action@0.24.0
+        with:
+          image-ref: ${{ env.ACR_LOGIN_SERVER }}/${{ env.IMAGE_NAME }}:${{ steps.meta.outputs.tag }}
+          format: table
+          exit-code: "1"            # fail the build on findings
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true      # don't block on un-patchable base CVEs
+
+      - name: Push (only reached if scan passed)
+        run: docker push "${{ env.ACR_LOGIN_SERVER }}/${{ env.IMAGE_NAME }}:${{ steps.meta.outputs.tag }}"
+
+      - name: Evidence — image tag & ACR repo
+        run: |
+          echo "Pushed ${{ env.ACR_LOGIN_SERVER }}/${{ env.IMAGE_NAME }}:${{ steps.meta.outputs.tag }}"
+          az acr repository show-tags --name "${{ env.ACR_NAME }}" \
+            --repository "${{ env.IMAGE_NAME }}" --orderby time_desc --top 5 -o table
+
+  # ---------------------------------------------------------------------------
+  deploy-nonprod:
+    needs: build-scan-push
+    runs-on: ubuntu-latest
+    environment: nonprod          # no approval gate
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id:       ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id:       ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Helm deploy via command-invoke (private cluster)
+        run: |
+          az aks command invoke \
+            --resource-group "aksmigrationlab-nonprod-rg" \
+            --name "aksmigrationlab-nonprod-aks" \
+            --file "${{ env.CHART_DIR }}" \
+            --command "helm upgrade --install petclinic ./petclinic \
+                        -f ./petclinic/values-nonprod-aks.yaml \
+                        --set image.repository=${{ env.ACR_LOGIN_SERVER }}/${{ env.IMAGE_NAME }} \
+                        --set image.tag=${{ needs.build-scan-push.outputs.image_tag }} \
+                        --namespace ${{ env.NAMESPACE }} --create-namespace \
+                        --wait --timeout 5m && \
+                      kubectl rollout status deploy/petclinic -n ${{ env.NAMESPACE }}"
+
+  # ---------------------------------------------------------------------------
+  deploy-prod:
+    needs: deploy-nonprod
+    runs-on: ubuntu-latest
+    environment: production        # GitHub Environment with REQUIRED REVIEWERS = the manual gate
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id:       ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id:       ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Helm deploy to prod (private cluster)
+        run: |
+          az aks command invoke \
+            --resource-group "${{ env.CLUSTER_RG }}" \
+            --name "${{ env.CLUSTER_NAME }}" \
+            --file "${{ env.CHART_DIR }}" \
+            --command "helm upgrade --install petclinic ./petclinic \
+                        -f ./petclinic/values-prod-aks.yaml \
+                        --set image.repository=${{ env.ACR_LOGIN_SERVER }}/${{ env.IMAGE_NAME }} \
+                        --set image.tag=${{ needs.build-scan-push.outputs.image_tag }} \
+                        --namespace ${{ env.NAMESPACE }} --create-namespace \
+                        --wait --timeout 5m && \
+                      kubectl rollout status deploy/petclinic -n ${{ env.NAMESPACE }}"
+
+      - name: Smoke test (in-cluster, distroless app has no shell)
+        run: |
+          az aks command invoke \
+            --resource-group "${{ env.CLUSTER_RG }}" \
+            --name "${{ env.CLUSTER_NAME }}" \
+            --command "kubectl run smoke-\$RANDOM -n ${{ env.NAMESPACE }} --rm -i \
+                        --restart=Never --image=curlimages/curl -- \
+                        curl -fsS http://petclinic.${{ env.NAMESPACE }}.svc/actuator/health"
+
+      - name: Evidence — release, pods, history
+        run: |
+          az aks command invoke \
+            --resource-group "${{ env.CLUSTER_RG }}" \
+            --name "${{ env.CLUSTER_NAME }}" \
+            --command "helm history petclinic -n ${{ env.NAMESPACE }} && \
+                       kubectl get pods,hpa -n ${{ env.NAMESPACE }} -o wide"

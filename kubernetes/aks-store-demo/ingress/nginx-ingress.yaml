@@ -1,0 +1,105 @@
+# NGINX Ingress — aks-store-demo (Wave 2 secondary workload)
+# Two Ingress objects:
+#   store-front  → public customer UI  (store.aksmigrationlab.com)
+#   store-admin  → internal admin UI   (store-admin.aksmigrationlab.com)
+#
+# Both use cert-manager letsencrypt-prod ClusterIssuer.
+# store-admin should additionally be restricted to corporate IP ranges
+# via nginx.ingress.kubernetes.io/whitelist-source-range in production.
+#
+# Validation:
+#   kubectl apply --dry-run=client -f nginx-ingress.yaml
+#   kubeconform --strict nginx-ingress.yaml
+
+# ── store-front (public) ──────────────────────────────────────────────────────
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: store-front
+  namespace: aks-store-demo
+  labels:
+    app.kubernetes.io/name: store-front
+    app.kubernetes.io/component: ingress
+    app.kubernetes.io/managed-by: Helm
+  annotations:
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "5"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "60"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "60"
+    nginx.ingress.kubernetes.io/proxy-body-size: "8m"
+    nginx.ingress.kubernetes.io/load-balance: "ewma"
+    nginx.ingress.kubernetes.io/limit-rps: "50"
+    nginx.ingress.kubernetes.io/limit-burst-multiplier: "5"
+    nginx.ingress.kubernetes.io/hsts: "true"
+    nginx.ingress.kubernetes.io/hsts-max-age: "31536000"
+    nginx.ingress.kubernetes.io/hsts-include-subdomains: "true"
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      more_set_headers "X-Frame-Options: DENY";
+      more_set_headers "X-Content-Type-Options: nosniff";
+      more_set_headers "Referrer-Policy: strict-origin-when-cross-origin";
+    nginx.ingress.kubernetes.io/enable-access-log: "true"
+    nginx.ingress.kubernetes.io/enable-opentelemetry: "true"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - store.aksmigrationlab.com
+      secretName: store-front-tls
+  rules:
+    - host: store.aksmigrationlab.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: store-front
+                port:
+                  number: 80
+
+---
+# ── store-admin (internal — restrict to corporate IP range) ──────────────────
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: store-admin
+  namespace: aks-store-demo
+  labels:
+    app.kubernetes.io/name: store-admin
+    app.kubernetes.io/component: ingress
+    app.kubernetes.io/managed-by: Helm
+  annotations:
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    # Restrict admin portal to corporate egress IP(s) — update before go-live
+    nginx.ingress.kubernetes.io/whitelist-source-range: "203.0.113.0/24"
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "5"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "120"
+    nginx.ingress.kubernetes.io/load-balance: "round_robin"
+    nginx.ingress.kubernetes.io/limit-rps: "10"
+    nginx.ingress.kubernetes.io/hsts: "true"
+    nginx.ingress.kubernetes.io/hsts-max-age: "31536000"
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      more_set_headers "X-Frame-Options: SAMEORIGIN";
+      more_set_headers "X-Content-Type-Options: nosniff";
+    nginx.ingress.kubernetes.io/enable-access-log: "true"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - store-admin.aksmigrationlab.com
+      secretName: store-admin-tls
+  rules:
+    - host: store-admin.aksmigrationlab.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: store-admin
+                port:
+                  number: 80

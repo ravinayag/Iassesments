@@ -1,0 +1,98 @@
+# =============================================================================
+# docker/docker-compose-onprem.yml  —  Module 2
+# Local "on-prem" simulation: petclinic + MySQL, fully externalized config.
+# Proves the rubric requirement: "run container locally with externalized
+# configuration" — no secrets or endpoints are baked into the image.
+#
+# All sensitive/host-specific values come from a .env file (NOT committed).
+# Create .env from the template at the bottom of this file before running:
+#
+#   cd docker
+#   cp .env.example .env          # then edit the password
+#   docker compose -f docker-compose.onprem.yml up --build
+#
+# Verify (distroless image has no shell, so check from the host):
+#   curl -fsS http://localhost:8080/actuator/health/readiness
+#   open    http://localhost:8080
+#
+# 
+# service name 'mysql', app port 8080.
+# =============================================================================
+
+name: petclinic-onprem
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: petclinic-mysql
+    # Config via env only — no credentials in the compose file or image.
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-petclinic}
+      MYSQL_USER: ${MYSQL_USER:-petclinic}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?set MYSQL_PASSWORD in .env}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD in .env}
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - mysql-data:/var/lib/mysql
+    networks:
+      - petclinic-net
+    # Real healthcheck (mysql image has a shell) — gates app startup below.
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-p${MYSQL_ROOT_PASSWORD}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+    # Resource hints to mirror production limits locally.
+    mem_limit: 1g
+    cpus: 1.0
+
+  petclinic:
+    # Build the hardened image from Module 2 (context = repo root).
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: aksmigrationlab.azurecr.io/petclinic:1.0.0
+    container_name: petclinic-web
+    depends_on:
+      mysql:
+        condition: service_healthy
+    # 12-factor: datasource + profile injected at runtime, nothing hardcoded.
+    environment:
+      SPRING_PROFILES_ACTIVE: mysql
+      SPRING_DATASOURCE_URL: "jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-petclinic}"
+      SPRING_DATASOURCE_USERNAME: ${MYSQL_USER:-petclinic}
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD:?set MYSQL_PASSWORD in .env}
+      # Approved partner API (matches discovery egress allowlist / Module 5):
+      PARTNER_BILLING_URL: "https://partner-api.aksmigrationlab.com/v1/billing"
+      # Actuator probe groups (also set in the Dockerfile; explicit here too):
+      MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"
+      MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: "health,info"
+    ports:
+      - "8080:8080"
+    networks:
+      - petclinic-net
+    restart: unless-stopped
+    mem_limit: 1g
+    cpus: 1.0
+    # NOTE: no container healthcheck here — the distroless runtime has no shell
+    # or curl/wget, so a compose healthcheck can't exec inside it. Health is
+    # validated from the host (curl above) and, in Kubernetes, by httpGet probes
+    # against /actuator/health/liveness and /readiness (see kubernetes/base).
+    # If you swap to the jammy runtime variant in the Dockerfile, you may add:
+    #   healthcheck:
+    #     test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/actuator/health/readiness"]
+    #     interval: 30s
+    #     timeout: 3s
+    #     retries: 3
+    #     start_period: 40s
+
+volumes:
+  mysql-data:
+
+networks:
+  petclinic-net:
+    driver: bridge

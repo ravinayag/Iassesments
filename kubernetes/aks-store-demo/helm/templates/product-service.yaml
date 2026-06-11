@@ -1,0 +1,96 @@
+# product-service: TypeScript/Node.js service that serves product catalogue — port 3002.
+# Patched vs upstream: [P1]-[P5].
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: product-service
+  namespace: {{ .Values.namespace }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      app: product-service
+  template:
+    metadata:
+      labels:
+        app: product-service
+        azure.workload.identity/use: "true"
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      # [P1] Per-service service account
+      serviceAccountName: {{ .Values.serviceAccountNames.productService | default "default" }}
+      # [P2] Pod security context
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # [P4] Tolerations
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # [P3] nodeSelector
+      nodeSelector:
+        "kubernetes.io/os": linux
+        {{- with .Values.nodeSelector }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      containers:
+      - name: product-service
+        image: {{ .Values.productService.image.repository }}:{{ .Values.productService.image.tag | default .Chart.AppVersion }}
+        ports:
+        - containerPort: 3002
+          name: product-service
+        env:
+        - name: AI_SERVICE_URL
+          value: "http://ai-service:5001/"
+        resources:
+          requests:
+            cpu: 1m
+            memory: 1Mi
+          limits:
+            cpu: 1m
+            memory: 7Mi
+        startupProbe:
+          httpGet:
+            path: /health
+            port: 3002
+          failureThreshold: 3
+          initialDelaySeconds: 5
+          periodSeconds: 5
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 3002
+          failureThreshold: 3
+          initialDelaySeconds: 3
+          periodSeconds: 3
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 3002
+          failureThreshold: 5
+          initialDelaySeconds: 3
+          periodSeconds: 3
+        # [P5] Container security context
+        {{- with .Values.securityContext }}
+        securityContext:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: product-service
+  namespace: {{ .Values.namespace }}
+spec:
+  type: ClusterIP
+  selector:
+    app: product-service
+  ports:
+  - port: 3002
+    targetPort: 3002

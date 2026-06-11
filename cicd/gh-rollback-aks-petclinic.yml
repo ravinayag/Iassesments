@@ -1,0 +1,51 @@
+
+name: rollback-aks
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target environment"
+        type: choice
+        options: [nonprod, prod]
+        required: true
+      revision:
+        description: "Helm revision to roll back to (blank = previous)"
+        required: false
+        default: ""
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment == 'prod' && 'production' || 'nonprod' }}
+    steps:
+      - uses: azure/login@v2
+        with:
+          client-id:       ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id:       ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Resolve cluster
+        id: tgt
+        run: |
+          if [ "${{ inputs.environment }}" = "prod" ]; then
+            echo "rg=aksmigrationlab-prod-rg"   >> "$GITHUB_OUTPUT"
+            echo "name=aksmigrationlab-prod-aks" >> "$GITHUB_OUTPUT"
+          else
+            echo "rg=aksmigrationlab-nonprod-rg"   >> "$GITHUB_OUTPUT"
+            echo "name=aksmigrationlab-nonprod-aks" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: helm rollback
+        run: |
+          REV="${{ inputs.revision }}"
+          az aks command invoke \
+            --resource-group "${{ steps.tgt.outputs.rg }}" \
+            --name "${{ steps.tgt.outputs.name }}" \
+            --command "helm rollback petclinic ${REV} -n petclinic --wait --timeout 5m && \
+                       helm history petclinic -n petclinic && \
+                       kubectl rollout status deploy/petclinic -n petclinic"

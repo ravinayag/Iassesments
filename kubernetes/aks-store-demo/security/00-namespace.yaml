@@ -1,0 +1,17 @@
+# Namespace — aks-store-demo (Wave 2 secondary workload)
+# PSA 'restricted' enforced: pods must be non-root, drop ALL caps,
+# readOnlyRootFilesystem, seccomp RuntimeDefault.
+# Mirrors the petclinic namespace pattern (kubernetes/security/00-namespace.yaml).
+
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: aks-store-demo
+  labels:
+    # Pod Security Admission — restricted profile enforced
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: latest
+    # Workload identity label required by Azure Workload Identity webhook
+    azure.workload.identity/use: "true"

@@ -1,0 +1,18 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-from-controller
+  namespace: petclinic
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: petclinic
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        # AKS app routing add-on namespace; for self-hosted use 'ingress-nginx'
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: app-routing-system
+      ports:
+        - { protocol: TCP, port: 8080 }

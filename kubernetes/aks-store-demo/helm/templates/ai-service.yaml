@@ -1,0 +1,122 @@
+# ai-service: Python service for AI-assisted product descriptions — port 5001.
+# Guarded by aiService.create; disabled by default, enabled in values-prod-aks.yaml.
+# Workload identity used for Azure OpenAI (no static key required in prod).
+# Patched vs upstream: [P1]-[P5] + per-service serviceAccountName.
+{{- if .Values.aiService.create }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ai-service
+  namespace: {{ .Values.namespace }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      app: ai-service
+  template:
+    metadata:
+      labels:
+        app: ai-service
+        azure.workload.identity/use: "true"
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      # [P1] Per-service service account (carries ai-service workload identity annotation)
+      serviceAccountName: {{ .Values.serviceAccountNames.aiService | default "default" }}
+      # [P2] Pod security context
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # [P4] Tolerations
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # [P3] nodeSelector
+      nodeSelector:
+        "kubernetes.io/os": linux
+        {{- with .Values.nodeSelector }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      containers:
+      - name: ai-service
+        image: {{ .Values.aiService.image.repository }}:{{ .Values.aiService.image.tag | default .Chart.AppVersion }}
+        ports:
+        - containerPort: 5001
+          name: ai-service
+        env:
+        - name: USE_AZURE_OPENAI
+          value: {{ .Values.aiService.useAzureOpenAi | quote }}
+        - name: AZURE_OPENAI_DEPLOYMENT_NAME
+          value: {{ .Values.aiService.modelDeploymentName | quote }}
+        - name: AZURE_OPENAI_ENDPOINT
+          value: {{ .Values.aiService.openAiEndpoint | quote }}
+        - name: AZURE_OPENAI_API_VERSION
+          value: {{ .Values.aiService.azureOpenAiApiVersion | quote }}
+        - name: AZURE_OPENAI_DALLE_ENDPOINT
+          value: {{ .Values.aiService.openAiDalleEndpoint | quote }}
+        - name: AZURE_OPENAI_DALLE_DEPLOYMENT_NAME
+          value: {{ .Values.aiService.openAiDalleModelName | quote }}
+        {{- if eq .Values.useAzureAd true }}
+        # Workload identity — no openAiKey required in prod
+        - name: USE_WORKLOAD_IDENTITY_AUTH
+          value: "true"
+        - name: AZURE_CLIENT_ID
+          value: {{ .Values.managedIdentityClientId | quote }}
+        {{- else }}
+        - name: OPENAI_API_KEY
+          value: {{ .Values.aiService.openAiKey | quote }}
+        - name: OPENAI_ORG_ID
+          value: {{ .Values.aiService.openAiOrgId | quote }}
+        {{- end }}
+        resources:
+          requests:
+            cpu: 20m
+            memory: 50Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+        startupProbe:
+          httpGet:
+            path: /health
+            port: 5001
+          failureThreshold: 3
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 5001
+          failureThreshold: 3
+          initialDelaySeconds: 3
+          periodSeconds: 5
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 5001
+          failureThreshold: 5
+          initialDelaySeconds: 3
+          periodSeconds: 5
+        # [P5] Container security context
+        {{- with .Values.securityContext }}
+        securityContext:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ai-service
+  namespace: {{ .Values.namespace }}
+spec:
+  type: ClusterIP
+  selector:
+    app: ai-service
+  ports:
+  - port: 5001
+    targetPort: 5001
+{{- end }}

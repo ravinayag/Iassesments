@@ -1,0 +1,292 @@
+# =============================================================================
+# sample-manifests/petclinic-onprem.yaml
+# Simulated on-prem Rancher/K3s SOURCE state for the migration assessment.
+# Matches README §2 fixture. Feed to the crawler:
+#
+#   python k8s_inventory_crawler.py --input ./sample-manifests --outdir .
+#
+# This file is intentionally "current state" (pre-migration): it contains a
+# few real-world migration blockers so the crawler's blocker report (Task 1.4)
+# has something to find:
+#   - mysql StatefulSet runs without a securityContext and has a PVC (stateful)
+#   - petclinic-worker uses an :latest image tag
+#   - all images come from the on-prem Harbor registry (registry.onprem.local)
+# =============================================================================
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: petclinic
+  labels:
+    app.kubernetes.io/part-of: petclinic
+    migration.wave: "1"
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: petclinic-sa
+  namespace: petclinic
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: petclinic-config
+  namespace: petclinic
+data:
+  SPRING_PROFILES_ACTIVE: "mysql"
+  LOG_LEVEL: "INFO"
+  PARTNER_TIMEOUT_MS: "3000"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: petclinic-db-secret
+  namespace: petclinic
+type: Opaque
+stringData:
+  # NOTE: committed-as-plaintext on source cluster — flagged for Key Vault migration
+  DB_PASSWORD: "changeit-onprem"
+---
+# -----------------------------------------------------------------------------
+# WEB TIER — well-formed (non-root, probes present). Exercises:
+#   database edge (jdbc mysql host:3306, internal)
+#   external-api edge (partner-api.aksmigrationlab.com, external)
+#   secrets edge (DB_PASSWORD from secretKeyRef)
+#   configmap ref (petclinic-config)
+#   ingress edge (added by Ingress object below)
+# -----------------------------------------------------------------------------
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: petclinic-web
+  namespace: petclinic
+  labels:
+    app: petclinic-web
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: petclinic-web
+  template:
+    metadata:
+      labels:
+        app: petclinic-web
+    spec:
+      serviceAccountName: petclinic-sa
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+      containers:
+        - name: petclinic
+          image: registry.onprem.local/petclinic:1.0.0
+          ports:
+            - containerPort: 8080
+          env:
+            - name: SPRING_DATASOURCE_URL
+              value: "jdbc:mysql://mysql.petclinic.svc.cluster.local:3306/petclinic"
+            - name: SPRING_DATASOURCE_USERNAME
+              value: "petclinic"
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: petclinic-db-secret
+                  key: DB_PASSWORD
+            - name: SPRING_PROFILES_ACTIVE
+              valueFrom:
+                configMapKeyRef:
+                  name: petclinic-config
+                  key: SPRING_PROFILES_ACTIVE
+            - name: PARTNER_BILLING_URL
+              value: "https://partner-api.aksmigrationlab.com/v1/billing"
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8080
+            initialDelaySeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: 8080
+            initialDelaySeconds: 20
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "512Mi"
+            limits:
+              cpu: "1"
+              memory: "1Gi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: petclinic-web
+  namespace: petclinic
+spec:
+  selector:
+    app: petclinic-web
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+  type: ClusterIP
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: petclinic-ingress
+  namespace: petclinic
+  annotations:
+    kubernetes.io/ingress.class: nginx
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - petclinic.onprem.local
+      secretName: petclinic-tls
+  rules:
+    - host: petclinic.onprem.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: petclinic-web
+                port:
+                  number: 80
+---
+# -----------------------------------------------------------------------------
+# WORKER TIER — exercises message-queue edge (amqp 5672, internal) and an
+# image-tag blocker (:latest).
+# -----------------------------------------------------------------------------
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: petclinic-worker
+  namespace: petclinic
+  labels:
+    app: petclinic-worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: petclinic-worker
+  template:
+    metadata:
+      labels:
+        app: petclinic-worker
+    spec:
+      serviceAccountName: petclinic-sa
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+      containers:
+        - name: worker
+          image: registry.onprem.local/petclinic-worker:latest
+          env:
+            - name: RABBITMQ_URL
+              value: "amqp://rabbitmq.petclinic.svc.cluster.local:5672"
+            - name: SPRING_DATASOURCE_URL
+              value: "jdbc:mysql://mysql.petclinic.svc.cluster.local:3306/petclinic"
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: petclinic-db-secret
+                  key: DB_PASSWORD
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "true"]
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+---
+# -----------------------------------------------------------------------------
+# DATABASE TIER — intentional blockers: no securityContext (medium),
+# PVC-backed stateful workload (high), missing liveness probe (medium).
+# This is the workload that should be REPLATFORMED to Azure MySQL Flexible Server.
+# -----------------------------------------------------------------------------
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mysql
+  namespace: petclinic
+  labels:
+    app: mysql
+spec:
+  serviceName: mysql
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mysql
+  template:
+    metadata:
+      labels:
+        app: mysql
+    spec:
+      containers:
+        - name: mysql
+          image: mysql:8.0
+          ports:
+            - containerPort: 3306
+          env:
+            - name: MYSQL_DATABASE
+              value: "petclinic"
+            - name: MYSQL_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: petclinic-db-secret
+                  key: DB_PASSWORD
+          volumeMounts:
+            - name: mysql-data
+              mountPath: /var/lib/mysql
+  volumeClaimTemplates:
+    - metadata:
+        name: mysql-data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 10Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysql
+  namespace: petclinic
+spec:
+  selector:
+    app: mysql
+  ports:
+    - port: 3306
+      targetPort: 3306
+  clusterIP: None
+---
+# -----------------------------------------------------------------------------
+# A scheduled job — exercises CronJob pod-template nesting in the crawler.
+# -----------------------------------------------------------------------------
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: petclinic-nightly-report
+  namespace: petclinic
+spec:
+  schedule: "0 2 * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          serviceAccountName: petclinic-sa
+          containers:
+            - name: report
+              image: registry.onprem.local/petclinic-report:1.0.0
+              env:
+                - name: SPRING_DATASOURCE_URL
+                  value: "jdbc:mysql://mysql.petclinic.svc.cluster.local:3306/petclinic"
+                - name: REPORT_UPLOAD_URL
+                  value: "https://partner-api.aksmigrationlab.com/v1/reports"
+          restartPolicy: OnFailure

@@ -1,0 +1,18 @@
+# Standard policy can only express the DB by CIDR (private endpoint subnet),
+# NOT by FQDN. Keep this CIDR in sync with the IaC private-endpoint subnet.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-egress-mysql
+  namespace: petclinic
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: petclinic
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 10.20.30.0/28      # Azure MySQL private endpoint subnet
+      ports:
+        - { protocol: TCP, port: 3306 }

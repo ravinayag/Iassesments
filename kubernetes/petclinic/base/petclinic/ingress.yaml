@@ -1,0 +1,28 @@
+---
+# Source: petclinic/templates/ingress.yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: petclinic
+  labels:
+    app.kubernetes.io/name: petclinic
+    app.kubernetes.io/instance: petclinic
+    app.kubernetes.io/version: "1.0.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: petclinic
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: ["petclinic.onprem.local"]
+      secretName: petclinic-tls
+  rules:
+    - host: "petclinic.onprem.local"
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: petclinic
+                port:
+                  number: 80

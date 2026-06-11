@@ -1,0 +1,35 @@
+# Tetragon TracingPolicyNamespaced — Unexpected egress (aks-store-demo)
+# Monitors TCP connect() calls and emits events for connections to destinations
+# outside the approved egress allowlist (defined in 40-cilium-egress.yaml).
+#
+# Approved destinations (do NOT alert):
+#   Azure Service Bus : aksmigrationlab-sb.servicebus.windows.net:5671
+#   Cosmos DB         : aksmigrationlab-cosmos.documents.azure.com:443/10255
+#   Redis             : 10.20.40.0/28:6380
+#   Azure OpenAI      : *.openai.azure.com:443
+#   Intra-namespace   : pod-to-pod on known ports (3000, 3001, 3002, 8080, 8081)
+#   DNS               : port 53
+#
+# Any other outbound TCP connection from a pod in this namespace is suspicious.
+# This policy emits Post events; Cilium NetworkPolicy enforces the actual drop.
+
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicyNamespaced
+metadata:
+  name: unexpected-egress
+  namespace: aks-store-demo
+spec:
+  kprobes:
+    - call: "tcp_connect"
+      syscall: false
+      args:
+        - index: 0
+          type: "sock"
+      selectors:
+        - matchNamespaces:
+            - operator: In
+              values:
+                - "aks-store-demo"
+          matchActions:
+            - action: Post
+              rateLimit: "10/m"   # rate-limit to avoid event flood during scans

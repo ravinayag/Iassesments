@@ -1,0 +1,55 @@
+# HorizontalPodAutoscaler — PetClinic (standalone base manifest)
+# Used for kubectl apply workflows. Helm-rendered equivalent: helm/petclinic/templates/hpa.yaml
+#
+# Targets: CPU 65% / Memory 75% — chosen to leave headroom before OOMKill
+# and to trigger scale-out before response time degrades under GC pressure
+# (Spring Boot JVM apps show latency spikes above ~70% heap utilisation).
+#
+# Scale-down stabilisation: 300 s window prevents flapping after traffic bursts.
+#
+# Validation:
+#   kubeconform --strict hpa.yaml
+#   kubectl apply --dry-run=client -f hpa.yaml
+
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: petclinic
+  namespace: petclinic
+  labels:
+    app.kubernetes.io/name: petclinic
+    app.kubernetes.io/component: autoscaler
+    app.kubernetes.io/managed-by: kubectl
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: petclinic
+  minReplicas: 2          # nonprod floor; prod values-prod-aks.yaml raises this to 3
+  maxReplicas: 8
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 65
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: 75
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 60       # react quickly to traffic spikes
+      policies:
+        - type: Pods
+          value: 2
+          periodSeconds: 60                # add up to 2 pods per minute
+    scaleDown:
+      stabilizationWindowSeconds: 300      # wait 5 min before removing pods
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 120               # remove at most 1 pod per 2 min

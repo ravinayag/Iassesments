@@ -1,0 +1,60 @@
+# Helm values override — aks-store-demo on AKS (production)
+# Layered on top of values-nonprod-aks.yaml (prod inherits all nonprod settings):
+#   helm upgrade --install aks-store-demo ./kubernetes/aks-store-demo/helm \
+#     -n aks-store-demo \
+#     -f kubernetes/aks-store-demo/helm-overrides/values-nonprod-aks.yaml \
+#     -f kubernetes/aks-store-demo/helm-overrides/values-prod-aks.yaml
+#
+# Prod-specific additions:
+#   - Higher replica floors (matches PDB minAvailable=2 in hpa-pdb/pdb.yaml)
+#   - ai-service enabled (Azure OpenAI prod endpoint, workload identity auth)
+#   - storeAdmin dedicated replicaCount (admin portal at lower floor)
+#   - serviceAccountNames repeated to ensure nonprod values are not accidentally dropped
+
+# ── Per-service service account names ────────────────────────────────────────
+# Repeated from nonprod to be explicit; must match security/10-rbac.yaml.
+serviceAccountNames:
+  storeFront:     "store-front"
+  storeAdmin:     "store-admin"
+  orderService:   "order-service"
+  makelineService: "makeline-service"
+  productService: "product-service"
+  aiService:      "ai-service"
+
+# ── Node pool targeting (same as nonprod) ────────────────────────────────────
+nodeSelector:
+  workload: store-demo
+
+tolerations:
+  - key: "workload"
+    operator: "Equal"
+    value: "store-demo"
+    effect: "NoSchedule"
+
+# ── Replica floors ────────────────────────────────────────────────────────────
+# Matches the HPA minReplicas in hpa-pdb/hpa.yaml. PDB minAvailable should be
+# raised to 2 in hpa-pdb/pdb.yaml before promoting to production.
+replicaCount: 3     # floor for store-front, order-service, makeline-service, product-service
+
+storeAdmin:
+  serviceType: ClusterIP
+  replicaCount: 2   # admin portal: lower floor is acceptable for SLA
+  image:
+    repository: aksmigrationlab.azurecr.io/aks-store-demo/store-admin
+    tag: "2.1.0"
+
+# ── AI service — enabled in production ──────────────────────────────────────
+# workload identity auth: no openAiKey required (USE_WORKLOAD_IDENTITY_AUTH=true)
+# Get ai_service_wi_client_id from: terraform output ai_service_wi_client_id
+aiService:
+  create: true
+  useAzureOpenAi: true
+  openAiEndpoint: "https://aksmigrationlab-openai.openai.azure.com/"
+  modelDeploymentName: "gpt-4o"
+  openAiDalleEndpoint: "https://aksmigrationlab-openai.openai.azure.com/"
+  openAiDalleModelName: "dall-e-3"
+  azureOpenAiApiVersion: "2024-12-01-preview"
+  openAiKey: ""   # not used — workload identity auth handles token exchange
+  image:
+    repository: aksmigrationlab.azurecr.io/aks-store-demo/ai-service
+    tag: "2.1.0"

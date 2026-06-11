@@ -1,0 +1,128 @@
+# makeline-service: Rust service that dequeues orders from Service Bus and writes to Cosmos DB.
+# Upstream references MongoDB and RabbitMQ; both disabled via useMongoDB=false, useRabbitMQ=false.
+# Set orderDBApi=cosmosdb + orderDBListConnectionStringsUrl in values-*-aks.yaml.
+# Patched vs upstream: [P1]-[P5] + per-service serviceAccountName.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: makeline-service
+  namespace: {{ .Values.namespace }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      app: makeline-service
+  template:
+    metadata:
+      labels:
+        app: makeline-service
+        azure.workload.identity/use: "true"
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      # [P1] Per-service service account (carries makeline-service workload identity annotation)
+      serviceAccountName: {{ .Values.serviceAccountNames.makelineService | default "default" }}
+      # [P2] Pod security context
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # [P4] Tolerations
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # [P3] nodeSelector
+      nodeSelector:
+        "kubernetes.io/os": linux
+        {{- with .Values.nodeSelector }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      containers:
+      - name: makeline-service
+        image: {{ .Values.makelineService.image.repository }}:{{ .Values.makelineService.image.tag | default .Chart.AppVersion }}
+        ports:
+        - containerPort: 3001
+          name: makeline-service
+        env:
+        - name: ORDER_QUEUE_URI
+          value: {{ .Values.makelineService.orderQueueUri | quote }}
+        - name: ORDER_QUEUE_USERNAME
+          value: {{ .Values.makelineService.orderQueueUsername | quote }}
+        - name: ORDER_QUEUE_PASSWORD
+          value: {{ .Values.makelineService.orderQueuePassword | quote }}
+        - name: ORDER_QUEUE_NAME
+          value: {{ .Values.makelineService.orderQueueName | quote }}
+        - name: ORDER_QUEUE_HOST
+          value: {{ .Values.makelineService.orderQueueHost | quote }}
+        - name: ORDER_DB_API
+          value: {{ .Values.makelineService.orderDBApi | quote }}
+        - name: ORDER_DB_URI
+          value: {{ .Values.makelineService.orderDBUri | quote }}
+        - name: ORDER_DB_LIST_CONNECTION_STRING_URL
+          value: {{ .Values.makelineService.orderDBListConnectionStringsUrl | quote }}
+        - name: ORDER_DB_NAME
+          value: {{ .Values.makelineService.orderDBName | quote }}
+        - name: ORDER_DB_COLLECTION_NAME
+          value: {{ .Values.makelineService.orderDBCollectionName | quote }}
+        - name: ORDER_DB_CONTAINER_NAME
+          value: {{ .Values.makelineService.orderDBContainerName | quote }}
+        - name: ORDER_DB_USERNAME
+          value: {{ .Values.makelineService.orderDBUsername | quote }}
+        - name: ORDER_DB_PASSWORD
+          value: {{ .Values.makelineService.orderDBPassword | quote }}
+        {{- if eq .Values.useAzureAd true }}
+        - name: USE_WORKLOAD_IDENTITY_AUTH
+          value: "true"
+        - name: AZURE_CLIENT_ID
+          value: {{ .Values.managedIdentityClientId | quote }}
+        {{- end }}
+        resources:
+          requests:
+            cpu: 1m
+            memory: 20Mi
+          limits:
+            cpu: 50m
+            memory: 64Mi
+        startupProbe:
+          httpGet:
+            path: /health
+            port: 3001
+          failureThreshold: 3
+          initialDelaySeconds: 5
+          periodSeconds: 5
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 3001
+          failureThreshold: 3
+          initialDelaySeconds: 3
+          periodSeconds: 3
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 3001
+          failureThreshold: 5
+          initialDelaySeconds: 3
+          periodSeconds: 3
+        # [P5] Container security context
+        {{- with .Values.securityContext }}
+        securityContext:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: makeline-service
+  namespace: {{ .Values.namespace }}
+spec:
+  type: ClusterIP
+  selector:
+    app: makeline-service
+  ports:
+  - port: 3001
+    targetPort: 3001

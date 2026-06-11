@@ -1,0 +1,77 @@
+# PodDisruptionBudget — aks-store-demo services
+# Ensures at least one pod per service remains available during voluntary disruptions
+# (node drain, AKS upgrade, rolling deploy).
+# Production: raise minAvailable to 2 for store-front and order-service
+# (match prod replicaCount floor of 3 in values-prod-aks.yaml).
+#
+# Validation: kubeconform --strict pdb.yaml
+
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: store-front
+  namespace: aks-store-demo
+  labels:
+    app.kubernetes.io/name: store-front
+    app.kubernetes.io/component: disruption-budget
+spec:
+  minAvailable: 1       # prod: set to 2
+  selector:
+    matchLabels:
+      app: store-front
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: store-admin
+  namespace: aks-store-demo
+  labels:
+    app.kubernetes.io/name: store-admin
+    app.kubernetes.io/component: disruption-budget
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: store-admin
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: order-service
+  namespace: aks-store-demo
+  labels:
+    app.kubernetes.io/name: order-service
+    app.kubernetes.io/component: disruption-budget
+spec:
+  minAvailable: 1       # prod: set to 2 (order writes must never be unavailable)
+  selector:
+    matchLabels:
+      app: order-service
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: makeline-service
+  namespace: aks-store-demo
+  labels:
+    app.kubernetes.io/name: makeline-service
+    app.kubernetes.io/component: disruption-budget
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: makeline-service
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: product-service
+  namespace: aks-store-demo
+  labels:
+    app.kubernetes.io/name: product-service
+    app.kubernetes.io/component: disruption-budget
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: product-service

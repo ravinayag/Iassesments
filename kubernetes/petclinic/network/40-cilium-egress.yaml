@@ -1,0 +1,42 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: petclinic-egress
+  namespace: petclinic
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: petclinic
+  egress:
+    # 2a. DNS to kube-dns WITH visibility, so Cilium's DNS proxy can learn the
+    #     IPs behind the FQDNs below. Without the dns rules, toFQDNs never matches.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - { port: "53", protocol: ANY }
+          rules:
+            dns:
+              - matchPattern: "*"
+    # 2b. Approved partner API by FQDN (the thing plain NetworkPolicy can't do)
+    - toFQDNs:
+        - matchName: "partner-api.aksmigrationlab.com"
+      toPorts:
+        - ports:
+            - { port: "443", protocol: TCP }
+    # 2c. Managed MySQL by FQDN (resolves to the private-endpoint IP via
+    #     the private DNS zone). Belt-and-braces with the CIDR policy above.
+    - toFQDNs:
+        - matchName: "petclinic-mysql.privatelink.mysql.database.azure.com"
+      toPorts:
+        - ports:
+            - { port: "3306", protocol: TCP }
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: app-routing-system
+      toPorts:
+        - ports:
+            - { port: "8080", protocol: TCP }

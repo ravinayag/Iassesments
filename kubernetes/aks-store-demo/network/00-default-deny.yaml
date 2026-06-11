@@ -1,0 +1,14 @@
+# Default-deny all ingress and egress for aks-store-demo namespace.
+# Mirrors kubernetes/network/00-default-deny.yaml pattern from petclinic.
+# Additive policies below open only the exact edges discovered in dependency classification.
+
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: aks-store-demo
+spec:
+  podSelector: {}        # applies to ALL pods in namespace
+  policyTypes:
+    - Ingress
+    - Egress

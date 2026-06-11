@@ -1,0 +1,100 @@
+# store-admin: internal admin UI — port 8081.
+# Patched vs upstream: [P1]-[P5] same as store-front.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: store-admin
+  namespace: {{ .Values.namespace }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      app: store-admin
+  template:
+    metadata:
+      labels:
+        app: store-admin
+        azure.workload.identity/use: "true"
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      # [P1] Per-service service account
+      serviceAccountName: {{ .Values.serviceAccountNames.storeAdmin | default "default" }}
+      # [P2] Pod security context
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # [P4] Tolerations
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # [P3] nodeSelector
+      nodeSelector:
+        "kubernetes.io/os": linux
+        {{- with .Values.nodeSelector }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      containers:
+      - name: store-admin
+        image: {{ .Values.storeAdmin.image.repository }}:{{ .Values.storeAdmin.image.tag | default .Chart.AppVersion }}
+        ports:
+        - containerPort: 8081
+          name: store-admin
+        env:
+        - name: VUE_APP_MAKELINE_SERVICE_URL
+          value: "http://makeline-service:3001/"
+        - name: VUE_APP_PRODUCT_SERVICE_URL
+          value: "http://product-service:3002/"
+        - name: VUE_APP_AI_SERVICE_URL
+          value: "http://ai-service:5001/"
+        resources:
+          requests:
+            cpu: 1m
+            memory: 200Mi
+          limits:
+            cpu: 1000m
+            memory: 512Mi
+        startupProbe:
+          httpGet:
+            path: /health
+            port: 8081
+          failureThreshold: 3
+          initialDelaySeconds: 5
+          periodSeconds: 5
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8081
+          failureThreshold: 3
+          initialDelaySeconds: 3
+          periodSeconds: 3
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8081
+          failureThreshold: 5
+          initialDelaySeconds: 3
+          periodSeconds: 3
+        # [P5] Container security context
+        {{- with .Values.securityContext }}
+        securityContext:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: store-admin
+  namespace: {{ .Values.namespace }}
+spec:
+  type: {{ .Values.storeAdmin.serviceType }}
+  selector:
+    app: store-admin
+  ports:
+  - port: 80
+    targetPort: 8081

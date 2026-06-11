@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "petclinic.fullname" . }}-config
+  labels: {{- include "petclinic.labels" . | nindent 4 }}
+data:
+  SPRING_DATASOURCE_URL: {{ .Values.db.url | quote }}
+  SPRING_DATASOURCE_USERNAME: {{ .Values.db.username | quote }}
+  {{- range $k, $v := .Values.config }}
+  {{ $k }}: {{ $v | quote }}
+  {{- end }}

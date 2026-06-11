@@ -1,0 +1,116 @@
+# order-service: Go service that receives orders from store-front and enqueues to Service Bus.
+# Upstream env block references RabbitMQ creds; override queueHost/queueTransport in values-*-aks.yaml
+# to point to Azure Service Bus (AMQP 1.0 / port 5671).
+# Patched vs upstream: [P1]-[P5] + serviceAccountName per-service (not single managedIdentityName).
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: order-service
+  namespace: {{ .Values.namespace }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      app: order-service
+  template:
+    metadata:
+      labels:
+        app: order-service
+        azure.workload.identity/use: "true"
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      # [P1] Per-service service account (carries order-service workload identity annotation)
+      serviceAccountName: {{ .Values.serviceAccountNames.orderService | default "default" }}
+      # [P2] Pod security context
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # [P4] Tolerations
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # [P3] nodeSelector
+      nodeSelector:
+        "kubernetes.io/os": linux
+        {{- with .Values.nodeSelector }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      containers:
+      - name: order-service
+        image: {{ .Values.orderService.image.repository }}:{{ .Values.orderService.image.tag | default .Chart.AppVersion }}
+        ports:
+        - containerPort: 3000
+          name: order-service
+        env:
+        - name: ORDER_QUEUE_PORT
+          value: {{ .Values.orderService.queuePort | quote }}
+        - name: ORDER_QUEUE_TRANSPORT
+          value: {{ .Values.orderService.queueTransport | quote }}
+        - name: ORDER_QUEUE_HOST
+          value: {{ .Values.orderService.queueHost | quote }}
+        - name: ORDER_QUEUE_USERNAME
+          value: {{ .Values.orderService.queueUsername | quote }}
+        - name: ORDER_QUEUE_PASSWORD
+          value: {{ .Values.orderService.queuePassword | quote }}
+        - name: ORDER_QUEUE_NAME
+          value: {{ .Values.orderService.queueName | quote }}
+        - name: FASTIFY_PORT
+          value: "3000"
+        {{- if eq .Values.useAzureAd true }}
+        - name: USE_WORKLOAD_IDENTITY_AUTH
+          value: "true"
+        - name: AZURE_CLIENT_ID
+          value: {{ .Values.managedIdentityClientId | quote }}
+        {{- end }}
+        resources:
+          requests:
+            cpu: 1m
+            memory: 50Mi
+          limits:
+            cpu: 75m
+            memory: 128Mi
+        startupProbe:
+          httpGet:
+            path: /health
+            port: 3000
+          failureThreshold: 3
+          initialDelaySeconds: 5
+          periodSeconds: 5
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 3000
+          failureThreshold: 3
+          initialDelaySeconds: 3
+          periodSeconds: 3
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 3000
+          failureThreshold: 5
+          initialDelaySeconds: 3
+          periodSeconds: 3
+        # [P5] Container security context
+        {{- with .Values.securityContext }}
+        securityContext:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: order-service
+  namespace: {{ .Values.namespace }}
+spec:
+  type: ClusterIP
+  selector:
+    app: order-service
+  ports:
+  - port: 3000
+    targetPort: 3000

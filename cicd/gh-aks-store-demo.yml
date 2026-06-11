@@ -1,0 +1,297 @@
+# cd-store-demo.yml — Build, push, deploy, smoke-test for aks-store-demo
+#
+# Triggers:
+#   push to develop  → build + push to ACR + deploy to nonprod + smoke test
+#   push to main     → same + deploy to prod (requires GitHub Environment approval)
+#
+# Authentication: OIDC federated credentials (no stored Azure secrets).
+# Required setup:
+#   1. Create an Azure service principal and configure OIDC:
+#        az ad sp create-for-rbac --name "github-aks-store-demo" --sdk-auth
+#        az ad app federated-credential create --id <app-id> --parameters '{
+#          "name": "github-main", "issuer": "https://token.actions.githubusercontent.com",
+#          "subject": "repo:<org>/<repo>:ref:refs/heads/main", "audiences": ["api://AzureADTokenExchange"]
+#        }'
+#        # Repeat for develop branch and for environment subjects (see GitHub docs)
+#   2. Assign roles to the SP:
+#        AcrPush on ACR, Azure Kubernetes Service Cluster User Role on AKS
+#   3. Set GitHub repository secrets:
+#        AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID
+#   4. Set GitHub repository variables (Settings → Variables):
+#        ACR_NAME=aksmigrationlab
+#        AKS_CLUSTER_NONPROD=aksmigrationlab-prod-aks   # adjust if separate nonprod cluster
+#        AKS_CLUSTER_PROD=aksmigrationlab-prod-aks
+#        RESOURCE_GROUP=aksmigrationlab-prod-rg
+#   5. Create GitHub Environments named "nonprod" and "prod".
+#        prod environment: add a required reviewer before deployment proceeds.
+
+name: CD — AKS Store Demo
+
+on:
+  push:
+    branches: [main, develop]
+    paths:
+      - "src/**"
+      - "docker/aks-store-demo/**"
+      - "kubernetes/aks-store-demo/**"
+      - "cicd/cd-gh-aks-store-demo.yml"
+      - "cicd/_smoke-test.yml"
+
+env:
+  ACR_REGISTRY: ${{ vars.ACR_NAME }}.azurecr.io
+  IMAGE_PREFIX: aks-store-demo
+  NAMESPACE: aks-store-demo
+  HELM_CHART: kubernetes/aks-store-demo/helm
+
+jobs:
+  # ── Job 1: Build + push all 6 images to ACR ─────────────────────────────────
+  build-push:
+    name: Build & push — ${{ matrix.service }}
+    runs-on: ubuntu-24.04
+
+    permissions:
+      id-token: write
+      contents: read
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: store-front
+            context: src/store-front
+          - service: store-admin
+            context: src/store-admin
+          - service: order-service
+            context: src/order-service
+          - service: makeline-service
+            context: src/makeline-service
+          - service: product-service
+            context: src/product-service
+          - service: ai-service
+            context: src/ai-service
+
+    outputs:
+      # Image tag is the git SHA — deterministic, traceable, immutable
+      image_tag: ${{ steps.meta.outputs.version }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: ACR login
+        run: az acr login --name ${{ vars.ACR_NAME }}
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Docker metadata (tags + labels)
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.ACR_REGISTRY }}/${{ env.IMAGE_PREFIX }}/${{ matrix.service }}
+          tags: |
+            # Short SHA (e.g. sha-a1b2c3d) — primary deployment tag
+            type=sha,prefix=sha-,format=short
+            # Branch name (latest on develop / latest-prod on main)
+            type=ref,event=branch
+            # Semver from annotated tags (e.g. v2.1.0 → 2.1.0, 2.1, 2)
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+
+      - name: Build + push
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: docker/aks-store-demo/${{ matrix.service }}/Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            APP_VERSION=${{ github.sha }}
+            BUILD_DATE=${{ github.event.repository.updated_at }}
+            GIT_SHA=${{ github.sha }}
+          # Layer cache: reuse previous build layers across runs
+          cache-from: type=registry,ref=${{ env.ACR_REGISTRY }}/${{ env.IMAGE_PREFIX }}/${{ matrix.service }}:cache
+          cache-to: type=registry,ref=${{ env.ACR_REGISTRY }}/${{ env.IMAGE_PREFIX }}/${{ matrix.service }}:cache,mode=max
+
+      - name: Container image scan (Trivy)
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: ${{ env.ACR_REGISTRY }}/${{ env.IMAGE_PREFIX }}/${{ matrix.service }}:sha-${{ github.sha }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: CRITICAL,HIGH
+
+  # ── Job 2: Deploy to nonprod ─────────────────────────────────────────────────
+  deploy-nonprod:
+    name: Deploy → nonprod
+    needs: build-push
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-24.04
+    environment: nonprod
+
+    permissions:
+      id-token: write
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - uses: azure/setup-kubectl@v4
+        with:
+          version: "v1.31.0"
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: "3.16.x"
+
+      - name: Get AKS credentials
+        run: |
+          az aks get-credentials \
+            --name "${{ vars.AKS_CLUSTER_NONPROD }}" \
+            --resource-group "${{ vars.RESOURCE_GROUP }}" \
+            --overwrite-existing
+
+      - name: Ensure namespace exists
+        run: |
+          kubectl apply -f kubernetes/aks-store-demo/security/00-namespace.yaml
+          kubectl apply -f kubernetes/aks-store-demo/security/10-rbac.yaml
+
+      - name: Apply network policies
+        run: kubectl apply -f kubernetes/aks-store-demo/network/
+
+      - name: Helm upgrade — nonprod
+        run: |
+          IMAGE_TAG="sha-$(echo "${{ github.sha }}" | cut -c1-7)"
+          helm upgrade --install aks-store-demo ${{ env.HELM_CHART }} \
+            --namespace ${{ env.NAMESPACE }} \
+            --create-namespace \
+            -f kubernetes/aks-store-demo/helm-overrides/values-nonprod-aks.yaml \
+            --set managedIdentityClientId="${{ secrets.ORDER_SERVICE_WI_CLIENT_ID }}" \
+            --set storeFront.image.tag="${IMAGE_TAG}" \
+            --set storeAdmin.image.tag="${IMAGE_TAG}" \
+            --set orderService.image.tag="${IMAGE_TAG}" \
+            --set makelineService.image.tag="${IMAGE_TAG}" \
+            --set productService.image.tag="${IMAGE_TAG}" \
+            --set aiService.image.tag="${IMAGE_TAG}" \
+            --atomic \
+            --timeout 5m \
+            --history-max 5
+
+      - name: Print Helm status
+        if: always()
+        run: helm status aks-store-demo -n ${{ env.NAMESPACE }}
+
+  # ── Job 3: Smoke test nonprod ────────────────────────────────────────────────
+  smoke-test-nonprod:
+    name: Smoke test — nonprod
+    needs: deploy-nonprod
+    uses: ./.github/workflows/_smoke-test.yml
+    with:
+      environment: nonprod
+      namespace: aks-store-demo
+      cluster_name: ${{ vars.AKS_CLUSTER_NONPROD }}
+      resource_group: ${{ vars.RESOURCE_GROUP }}
+    secrets:
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+  # ── Job 4: Deploy to prod ─────────────────────────────────────────────────────
+  # Blocked by GitHub Environment approval — a reviewer must approve before
+  # this job starts. Configure reviewers in Settings → Environments → prod.
+  deploy-prod:
+    name: Deploy → prod
+    needs: build-push
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: prod       # ← approval gate lives here
+
+    permissions:
+      id-token: write
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - uses: azure/setup-kubectl@v4
+        with:
+          version: "v1.31.0"
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: "3.16.x"
+
+      - name: Get AKS credentials
+        run: |
+          az aks get-credentials \
+            --name "${{ vars.AKS_CLUSTER_PROD }}" \
+            --resource-group "${{ vars.RESOURCE_GROUP }}" \
+            --overwrite-existing
+
+      - name: Ensure namespace + RBAC
+        run: |
+          kubectl apply -f kubernetes/aks-store-demo/security/00-namespace.yaml
+          kubectl apply -f kubernetes/aks-store-demo/security/10-rbac.yaml
+
+      - name: Apply network policies
+        run: kubectl apply -f kubernetes/aks-store-demo/network/
+
+      - name: Apply Tetragon security policies
+        run: kubectl apply -f kubernetes/aks-store-demo/tetragon/
+
+      - name: Helm upgrade — prod
+        run: |
+          IMAGE_TAG="sha-$(echo "${{ github.sha }}" | cut -c1-7)"
+          helm upgrade --install aks-store-demo ${{ env.HELM_CHART }} \
+            --namespace ${{ env.NAMESPACE }} \
+            --create-namespace \
+            -f kubernetes/aks-store-demo/helm-overrides/values-nonprod-aks.yaml \
+            -f kubernetes/aks-store-demo/helm-overrides/values-prod-aks.yaml \
+            --set managedIdentityClientId="${{ secrets.ORDER_SERVICE_WI_CLIENT_ID }}" \
+            --set storeFront.image.tag="${IMAGE_TAG}" \
+            --set storeAdmin.image.tag="${IMAGE_TAG}" \
+            --set orderService.image.tag="${IMAGE_TAG}" \
+            --set makelineService.image.tag="${IMAGE_TAG}" \
+            --set productService.image.tag="${IMAGE_TAG}" \
+            --set aiService.image.tag="${IMAGE_TAG}" \
+            --atomic \
+            --timeout 8m \
+            --history-max 5
+
+      - name: Print Helm status
+        if: always()
+        run: helm status aks-store-demo -n ${{ env.NAMESPACE }}
+
+  # ── Job 5: Smoke test prod ────────────────────────────────────────────────────
+  smoke-test-prod:
+    name: Smoke test — prod
+    needs: deploy-prod
+    uses: ./.github/workflows/_smoke-test.yml
+    with:
+      environment: prod
+      namespace: aks-store-demo
+      cluster_name: ${{ vars.AKS_CLUSTER_PROD }}
+      resource_group: ${{ vars.RESOURCE_GROUP }}
+    secrets:
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}

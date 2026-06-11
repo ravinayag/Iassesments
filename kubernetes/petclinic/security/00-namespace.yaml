@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: petclinic
+  labels:
+    app.kubernetes.io/part-of: petclinic
+    migration.wave: "1"
+    # Pod Security Admission — enforce the 'restricted' profile. The chart's
+    # pods comply (runAsNonRoot, drop ALL caps, seccomp RuntimeDefault,
+    # allowPrivilegeEscalation=false, only emptyDir/configMap/secret volumes).
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: v1.30   # pinned for determinism
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: v1.30
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: v1.30

@@ -1,0 +1,19 @@
+---
+# Source: petclinic/templates/configmap.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: petclinic-config
+  labels:
+    app.kubernetes.io/name: petclinic
+    app.kubernetes.io/instance: petclinic
+    app.kubernetes.io/version: "1.0.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: petclinic
+data:
+  SPRING_DATASOURCE_URL: "jdbc:mysql://mysql.petclinic.svc.cluster.local:3306/petclinic"
+  SPRING_DATASOURCE_USERNAME: "petclinic"
+  MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: "health,info"
+  MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"
+  PARTNER_BILLING_URL: "https://partner-api.aksmigrationlab.com/v1/billing"
+  SPRING_PROFILES_ACTIVE: "mysql"

@@ -1,0 +1,97 @@
+# NGINX Ingress — PetClinic on AKS
+# Primary ingress controller (AKS App Routing add-on or community NGINX ingress-nginx).
+# Companion: haproxy-ingress.yaml (alternative controller comparison — Module 4).
+#
+# Deployment note: only ONE IngressClass should be active at a time per namespace.
+# Switch between controllers by changing `ingressClassName` in values-*.yaml overlays.
+#
+# TLS certificate issued by cert-manager (letsencrypt-prod ClusterIssuer).
+# Blue/green cutover: update DNS CNAME after smoke-test passes on staging slot.
+
+# Nonprod variant — separate host, letsencrypt-staging issuer.
+# Apply with: kubectl apply -f nginx-ingress.yaml --namespace petclinic
+# For nonprod, patch the host and cluster-issuer via Helm values-nonprod-aks.yaml overlay.
+#
+# Validation (dry-run):
+#   kubectl apply --dry-run=client -f nginx-ingress.yaml
+#   kubeconform --strict nginx-ingress.yaml
+#
+# Blue/green cutover sequence (Module 9):
+#   1. Deploy AKS stack with this ingress (CNAME still points to Rancher)
+#   2. Smoke-test via /etc/hosts override
+#   3. Lower DNS TTL to 60s (24 h before cutover)
+#   4. Update CNAME petclinic.aksmigrationlab.com → AKS ingress LB IP
+#   5. Monitor error rate on NGINX metrics for 15 min
+#   6. Rollback: revert CNAME (TTL already low — propagates in <60 s)
+
+
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: petclinic-nginx
+  namespace: petclinic
+  labels:
+    app.kubernetes.io/name: petclinic
+    app.kubernetes.io/component: ingress
+    app.kubernetes.io/managed-by: Helm
+  annotations:
+    # --- TLS / cert-manager ---
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+
+    # --- Upstream timeouts (align with Spring Boot Actuator slow-start) ---
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "5"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "60"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "60"
+
+    # --- Body / buffer limits ---
+    nginx.ingress.kubernetes.io/proxy-body-size: "16m"
+    nginx.ingress.kubernetes.io/proxy-buffer-size: "8k"
+
+    # --- Load-balancing algorithm: ewma (least-latency) ---
+    nginx.ingress.kubernetes.io/load-balance: "ewma"
+
+    # --- Rate limiting: 20 RPS per source IP ---
+    nginx.ingress.kubernetes.io/limit-rps: "20"
+    nginx.ingress.kubernetes.io/limit-burst-multiplier: "5"
+
+    # --- Security headers injected at ingress layer ---
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      more_set_headers "X-Frame-Options: DENY";
+      more_set_headers "X-Content-Type-Options: nosniff";
+      more_set_headers "Referrer-Policy: strict-origin-when-cross-origin";
+      more_set_headers "Permissions-Policy: geolocation=(), microphone=()";
+
+    # --- HSTS (max-age 1 year, includeSubDomains) ---
+    nginx.ingress.kubernetes.io/hsts: "true"
+    nginx.ingress.kubernetes.io/hsts-max-age: "31536000"
+    nginx.ingress.kubernetes.io/hsts-include-subdomains: "true"
+
+    # --- Real IP passthrough ---
+    nginx.ingress.kubernetes.io/use-forwarded-headers: "true"
+    nginx.ingress.kubernetes.io/compute-full-forwarded-for: "true"
+
+    # --- Observability ---
+    nginx.ingress.kubernetes.io/enable-access-log: "true"
+    nginx.ingress.kubernetes.io/enable-opentelemetry: "true"
+
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - petclinic.aksmigrationlab.com
+      secretName: petclinic-tls          # populated by cert-manager
+  rules:
+    - host: petclinic.aksmigrationlab.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: petclinic
+                port:
+                  number: 80
+
+---

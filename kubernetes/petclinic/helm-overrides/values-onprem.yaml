@@ -1,0 +1,17 @@
+# Source/simulation environment (Rancher/K3s). In-cluster MySQL, Harbor registry.
+replicaCount: 2
+image:
+  repository: registry.onprem.local/petclinic
+  tag: "1.0.0"
+db:
+  url: "jdbc:mysql://mysql.petclinic.svc.cluster.local:3306/petclinic"
+  createSecret: true            # dev convenience; pass password via --set  Ex : helm install petclinic -f petclinic/values-onprem.yaml --set db.password=MySecretPassword
+  existingSecret: ""
+ingress:
+  className: nginx
+  host: petclinic.onprem.local
+  tls:
+    enabled: true
+    secretName: petclinic-tls
+autoscaling:
+  enabled: false

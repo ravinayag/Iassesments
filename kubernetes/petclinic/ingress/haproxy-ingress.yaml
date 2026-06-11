@@ -1,0 +1,30 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: petclinic-haproxy
+  namespace: petclinic
+  annotations:
+    haproxy.org/ssl-redirect: "true"
+    haproxy.org/forwarded-for: "true"            # inject X-Forwarded-For
+    haproxy.org/load-balance: "leastconn"
+    haproxy.org/check: "true"                     # ACTIVE backend health check
+    haproxy.org/check-http: "/actuator/health/readiness"
+    haproxy.org/check-interval: "5s"
+    haproxy.org/timeout-server: "60s"
+    haproxy.org/timeout-connect: "5s"
+spec:
+  ingressClassName: haproxy
+  tls:
+    - hosts: ["petclinic.aksmigrationlab.com"]
+      secretName: petclinic-tls
+  rules:
+    - host: petclinic.aksmigrationlab.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: petclinic
+                port:
+                  number: 80

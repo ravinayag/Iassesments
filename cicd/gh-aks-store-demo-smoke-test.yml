@@ -1,0 +1,131 @@
+# _smoke-test.yml — Reusable post-deploy health check workflow
+#
+# Called by cd-store-demo.yml after every Helm deploy.
+# Connects to AKS, port-forwards each service, and curls /health.
+# Fails the caller's job if any service is unhealthy.
+#
+# Inputs:
+#   environment   — "nonprod" or "prod"
+#   namespace     — Kubernetes namespace (default: aks-store-demo)
+#   cluster_name  — AKS cluster name
+#   resource_group — Azure resource group
+
+name: Smoke Test (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        required: true
+        type: string
+      namespace:
+        required: false
+        type: string
+        default: "aks-store-demo"
+      cluster_name:
+        required: true
+        type: string
+      resource_group:
+        required: true
+        type: string
+    secrets:
+      AZURE_CLIENT_ID:
+        required: true
+      AZURE_TENANT_ID:
+        required: true
+      AZURE_SUBSCRIPTION_ID:
+        required: true
+
+jobs:
+  smoke-test:
+    name: Smoke test — ${{ inputs.environment }}
+    runs-on: ubuntu-24.04
+    environment: ${{ inputs.environment }}
+
+    permissions:
+      id-token: write   # OIDC token for azure/login
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # ── Authenticate to Azure via OIDC (no stored credentials) ──────────────
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - uses: azure/setup-kubectl@v4
+        with:
+          version: "v1.31.0"
+
+      - name: Get AKS credentials
+        run: |
+          az aks get-credentials \
+            --name "${{ inputs.cluster_name }}" \
+            --resource-group "${{ inputs.resource_group }}" \
+            --overwrite-existing
+
+      # ── Wait for rollout to stabilise ────────────────────────────────────────
+      - name: Wait for deployments to roll out
+        run: |
+          NS="${{ inputs.namespace }}"
+          for deploy in store-front store-admin order-service makeline-service product-service; do
+            echo "⏳ Waiting for deployment/$deploy ..."
+            kubectl rollout status deployment/$deploy -n $NS --timeout=180s
+          done
+
+      # ── Health checks via port-forward ────────────────────────────────────────
+      # Each check: start port-forward in background, curl /health, kill port-forward.
+      - name: Health check — store-front (:8080)
+        run: |
+          kubectl port-forward -n ${{ inputs.namespace }} svc/store-front 18080:80 &
+          PF_PID=$!; sleep 3
+          curl -sf http://localhost:18080/health || (kill $PF_PID; exit 1)
+          kill $PF_PID
+
+      - name: Health check — store-admin (:8081)
+        run: |
+          kubectl port-forward -n ${{ inputs.namespace }} svc/store-admin 18081:80 &
+          PF_PID=$!; sleep 3
+          curl -sf http://localhost:18081/health || (kill $PF_PID; exit 1)
+          kill $PF_PID
+
+      - name: Health check — order-service (:3000)
+        run: |
+          kubectl port-forward -n ${{ inputs.namespace }} svc/order-service 13000:3000 &
+          PF_PID=$!; sleep 3
+          curl -sf http://localhost:13000/health || (kill $PF_PID; exit 1)
+          kill $PF_PID
+
+      - name: Health check — makeline-service (:3001)
+        run: |
+          kubectl port-forward -n ${{ inputs.namespace }} svc/makeline-service 13001:3001 &
+          PF_PID=$!; sleep 3
+          curl -sf http://localhost:13001/health || (kill $PF_PID; exit 1)
+          kill $PF_PID
+
+      - name: Health check — product-service (:3002)
+        run: |
+          kubectl port-forward -n ${{ inputs.namespace }} svc/product-service 13002:3002 &
+          PF_PID=$!; sleep 3
+          curl -sf http://localhost:13002/health || (kill $PF_PID; exit 1)
+          kill $PF_PID
+
+      - name: Health check — ai-service (:5001, prod only)
+        if: inputs.environment == 'prod'
+        run: |
+          kubectl port-forward -n ${{ inputs.namespace }} svc/ai-service 15001:5001 &
+          PF_PID=$!; sleep 5
+          curl -sf http://localhost:15001/health || (kill $PF_PID; exit 1)
+          kill $PF_PID
+
+      - name: Summary
+        if: always()
+        run: |
+          echo "## Smoke Test — ${{ inputs.environment }}" >> $GITHUB_STEP_SUMMARY
+          echo "Namespace: \`${{ inputs.namespace }}\`" >> $GITHUB_STEP_SUMMARY
+          kubectl get pods -n ${{ inputs.namespace }} \
+            -o custom-columns='NAME:.metadata.name,READY:.status.containerStatuses[0].ready,STATUS:.status.phase' \
+            >> $GITHUB_STEP_SUMMARY

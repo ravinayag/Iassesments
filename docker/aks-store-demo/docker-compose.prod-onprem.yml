@@ -1,0 +1,193 @@
+# docker-compose.prod.yml — AKS Store Demo, production configuration
+#
+# PURPOSE: Pre-AKS validation. Run production ACR images locally against real
+# Azure managed services (Service Bus, Cosmos DB, Azure OpenAI) to confirm:
+#   1. ACR pull succeeds (az acr login --name aksmigrationlab first)
+#   2. Service Bus AMQP 1.0 connectivity (port 5671 TLS)
+#   3. Cosmos DB MongoDB API connectivity
+#   4. ai-service Azure OpenAI call succeeds
+#
+# This is NOT the AKS deployment (that's Helm). It is the smoke-test harness.
+#
+# NOTE: Workload identity is AKS-specific (OIDC projected token). For local
+# testing, use SAS / connection string auth via the .env file.
+#
+# Usage:
+#   cp .env.example .env && vi .env   # fill in real values
+#   az acr login --name aksmigrationlab
+#   docker compose -f docker-compose.prod.yml up
+#
+# All secrets come from .env (never committed to source control).
+
+x-common: &common
+  restart: on-failure:3
+  networks:
+    - store
+
+services:
+  # ── order-service ─────────────────────────────────────────────────────────
+  order-service:
+    <<: *common
+    image: aksmigrationlab.azurecr.io/aks-store-demo/order-service:2.1.0
+    container_name: order-service
+    ports:
+      - "3000:3000"
+    environment:
+      # Azure Service Bus (AMQP 1.0 over TLS — replaces RabbitMQ)
+      ORDER_QUEUE_PORT: "5671"
+      ORDER_QUEUE_TRANSPORT: "tls"
+      ORDER_QUEUE_NAME: "orders"
+      ORDER_QUEUE_HOSTNAME: ${SERVICE_BUS_FQDN}         # <ns>.servicebus.windows.net
+      ORDER_QUEUE_USERNAME: ${SERVICE_BUS_SAS_KEY_NAME} # e.g. RootManageSharedAccessKey
+      ORDER_QUEUE_PASSWORD: ${SERVICE_BUS_SAS_KEY}      # SAS primary key (local only)
+      ORDER_QUEUE_RECONNECT_LIMIT: "3"
+      APP_VERSION: "2.1.0"
+    healthcheck:
+      test: ["CMD", "wget", "-O", "/dev/null", "-q", "http://localhost:3000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+
+  # ── makeline-service ──────────────────────────────────────────────────────
+  makeline-service:
+    <<: *common
+    image: aksmigrationlab.azurecr.io/aks-store-demo/makeline-service:2.1.0
+    container_name: makeline-service
+    ports:
+      - "3001:3001"
+    environment:
+      # Azure Service Bus — dequeue side
+      ORDER_QUEUE_HOST: ${SERVICE_BUS_FQDN}
+      ORDER_QUEUE_URI: "amqps://${SERVICE_BUS_FQDN}:5671"
+      ORDER_QUEUE_USERNAME: ${SERVICE_BUS_SAS_KEY_NAME}
+      ORDER_QUEUE_PASSWORD: ${SERVICE_BUS_SAS_KEY}
+      ORDER_QUEUE_NAME: "orders"
+      # Cosmos DB MongoDB API (replaces MongoDB)
+      ORDER_DB_API: "cosmosdb"
+      ORDER_DB_URI: ${COSMOS_DB_CONNECTION_STRING}      # mongodb://<account>:10255/...
+      ORDER_DB_NAME: "orderdb"
+      ORDER_DB_COLLECTION_NAME: "orders"
+      ORDER_DB_CONTAINER_NAME: "orders"
+      APP_VERSION: "2.1.0"
+    healthcheck:
+      test: ["CMD", "wget", "-O", "/dev/null", "-q", "http://localhost:3001/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 10s
+    depends_on:
+      order-service:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
+
+  # ── product-service ───────────────────────────────────────────────────────
+  product-service:
+    <<: *common
+    image: aksmigrationlab.azurecr.io/aks-store-demo/product-service:2.1.0
+    container_name: product-service
+    ports:
+      - "3002:3002"
+    environment:
+      AI_SERVICE_URL: "http://ai-service:5001/"
+      APP_VERSION: "2.1.0"
+    healthcheck:
+      test: ["CMD", "wget", "-O", "/dev/null", "-q", "http://localhost:3002/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 64M
+
+  # ── ai-service ────────────────────────────────────────────────────────────
+  ai-service:
+    <<: *common
+    image: aksmigrationlab.azurecr.io/aks-store-demo/ai-service:2.1.0
+    container_name: ai-service
+    ports:
+      - "5001:5001"
+    environment:
+      USE_AZURE_OPENAI: "True"
+      AZURE_OPENAI_DEPLOYMENT_NAME: ${AZURE_OPENAI_DEPLOYMENT_NAME}   # e.g. gpt-4o
+      AZURE_OPENAI_ENDPOINT: ${AZURE_OPENAI_ENDPOINT}                 # https://<name>.openai.azure.com/
+      # For local testing, use API key. In AKS, workload identity replaces this.
+      OPENAI_API_KEY: ${AZURE_OPENAI_API_KEY}
+      AZURE_OPENAI_DALLE_ENDPOINT: ${AZURE_OPENAI_DALLE_ENDPOINT}
+      AZURE_OPENAI_DALLE_DEPLOYMENT_NAME: ${AZURE_OPENAI_DALLE_DEPLOYMENT_NAME}
+      APP_VERSION: "2.1.0"
+    healthcheck:
+      test: ["CMD", "wget", "-O", "/dev/null", "-q", "http://localhost:5001/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+
+  # ── store-front ───────────────────────────────────────────────────────────
+  store-front:
+    <<: *common
+    image: aksmigrationlab.azurecr.io/aks-store-demo/store-front:2.1.0
+    container_name: store-front
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-O", "/dev/null", "-q", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 10s
+    depends_on:
+      - product-service
+      - order-service
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+
+  # ── store-admin ───────────────────────────────────────────────────────────
+  store-admin:
+    <<: *common
+    image: aksmigrationlab.azurecr.io/aks-store-demo/store-admin:2.1.0
+    container_name: store-admin
+    ports:
+      - "8081:8081"
+    healthcheck:
+      test: ["CMD", "wget", "-O", "/dev/null", "-q", "http://localhost:8081/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 10s
+    depends_on:
+      - product-service
+      - makeline-service
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+
+  # NOTE: virtual-customer and virtual-worker are intentionally excluded from
+  # the prod compose. Load simulation is controlled via the HPA (hpa-pdb/hpa.yaml)
+  # and Azure Load Testing in AKS — not by in-process generators.
+
+networks:
+  store:
+    driver: bridge

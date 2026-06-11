@@ -1,0 +1,103 @@
+# store-front: customer-facing React storefront — port 8080.
+# Patched vs upstream:
+#   [P1] serviceAccountName from .Values.serviceAccountNames.storeFront
+#   [P2] podSecurityContext injected from values (PSA restricted)
+#   [P3] nodeSelector merges kubernetes.io/os:linux + .Values.nodeSelector
+#   [P4] tolerations injected from values (workload=store-demo:NoSchedule)
+#   [P5] container securityContext injected from values
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: store-front
+  namespace: {{ .Values.namespace }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      app: store-front
+  template:
+    metadata:
+      labels:
+        app: store-front
+        azure.workload.identity/use: "true"
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      # [P1] Per-service service account (carries workload identity annotation)
+      serviceAccountName: {{ .Values.serviceAccountNames.storeFront | default "default" }}
+      # [P2] Pod-level security context (PSA restricted: runAsNonRoot, seccompProfile)
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # [P4] Tolerations for storeapp node pool taint (workload=store-demo:NoSchedule)
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # [P3] nodeSelector: keep required linux selector, merge custom workload label
+      nodeSelector:
+        "kubernetes.io/os": linux
+        {{- with .Values.nodeSelector }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      containers:
+      - name: store-front
+        image: {{ .Values.storeFront.image.repository }}:{{ .Values.storeFront.image.tag | default .Chart.AppVersion }}
+        ports:
+        - containerPort: 8080
+          name: store-front
+        env:
+        - name: VUE_APP_ORDER_SERVICE_URL
+          value: "http://order-service:3000/"
+        - name: VUE_APP_PRODUCT_SERVICE_URL
+          value: "http://product-service:3002/"
+        resources:
+          requests:
+            cpu: 1m
+            memory: 200Mi
+          limits:
+            cpu: 1000m
+            memory: 512Mi
+        startupProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          failureThreshold: 3
+          initialDelaySeconds: 5
+          periodSeconds: 5
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          failureThreshold: 3
+          initialDelaySeconds: 3
+          periodSeconds: 3
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          failureThreshold: 5
+          initialDelaySeconds: 3
+          periodSeconds: 3
+        # [P5] Container-level security context (drop ALL caps, read-only FS)
+        {{- with .Values.securityContext }}
+        securityContext:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: store-front
+  namespace: {{ .Values.namespace }}
+spec:
+  type: {{ .Values.storeFront.serviceType }}
+  selector:
+    app: store-front
+  ports:
+  - port: 80
+    targetPort: 8080

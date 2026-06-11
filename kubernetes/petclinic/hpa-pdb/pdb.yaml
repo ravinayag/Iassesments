@@ -1,0 +1,29 @@
+# PodDisruptionBudget — PetClinic (standalone base manifest)
+# Used for kubectl apply workflows. Helm-rendered equivalent: helm/petclinic/templates/pdb.yaml
+#
+# minAvailable: 1  — guarantees at least one pod is always serving traffic
+# during voluntary disruptions (node drain, AKS node pool upgrade, rolling deploy).
+#
+# For production, raise minAvailable to 2 (matches replicaCount floor of 3 in
+# values-prod-aks.yaml) so a single pod failure during drain does not cause an outage.
+#
+# Validation:
+#   kubeconform --strict pdb.yaml
+#   kubectl apply --dry-run=client -f pdb.yaml
+
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: petclinic
+  namespace: petclinic
+  labels:
+    app.kubernetes.io/name: petclinic
+    app.kubernetes.io/component: disruption-budget
+    app.kubernetes.io/managed-by: kubectl
+spec:
+  # nonprod: 1 pod always available.
+  # prod: override to minAvailable: 2 via patch or use Helm overlay.
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: petclinic

@@ -1,0 +1,21 @@
+---
+# Source: petclinic/templates/service.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: petclinic
+  labels:
+    app.kubernetes.io/name: petclinic
+    app.kubernetes.io/instance: petclinic
+    app.kubernetes.io/version: "1.0.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: petclinic
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: petclinic
+    app.kubernetes.io/instance: petclinic
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

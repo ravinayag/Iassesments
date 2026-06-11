@@ -1,0 +1,39 @@
+# Tetragon TracingPolicyNamespaced — No unexpected shell exec (aks-store-demo)
+# Alerts on shell process execution inside any aks-store-demo pod.
+# Node.js, Go, and Rust services have no legitimate reason to spawn shells in production.
+# Any shell exec is an indicator of compromise or misconfiguration.
+#
+# Scope: namespace-scoped (TracingPolicyNamespaced) — does not require cluster-admin.
+# Mirrors: kubernetes/tetragon/tracingpolicy-no-shell.yaml (petclinic equivalent).
+
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicyNamespaced
+metadata:
+  name: no-shell-exec
+  namespace: aks-store-demo
+spec:
+  kprobes:
+    - call: "sys_execve"
+      syscall: true
+      args:
+        - index: 0
+          type: "string"
+      selectors:
+        - matchArgs:
+            - index: 0
+              operator: "Postfix"
+              values:
+                - "/sh"
+                - "/bash"
+                - "/dash"
+                - "/zsh"
+                - "/ash"
+          matchNamespaces:
+            - operator: In
+              values:
+                - "aks-store-demo"
+          matchActions:
+            - action: Sigkill    # kill the process immediately
+        - matchActions:
+            - action: Post       # emit event for all other execs (audit trail)
+              rateLimit: "1/s"

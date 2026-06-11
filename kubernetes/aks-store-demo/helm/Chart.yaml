@@ -1,0 +1,15 @@
+apiVersion: v2
+name: aks-store-demo-chart
+description: A Helm chart for deploying the aks-store-demo app to Kubernetes
+
+type: application
+
+# Upstream version: 1.5.0 / appVersion 2.1.0
+# This fork is patched for AKS migration:
+#   - securityContext + podSecurityContext injection (PSA restricted compliance)
+#   - nodeSelector merge (storeapp node pool targeting)
+#   - tolerations injection (workload=store-demo:NoSchedule taint)
+#   - per-service serviceAccountName (Azure Workload Identity)
+version: 1.5.1
+
+appVersion: "2.1.0"

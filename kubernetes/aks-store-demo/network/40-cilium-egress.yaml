@@ -1,0 +1,114 @@
+# CiliumNetworkPolicy — aks-store-demo external egress allowlist
+# Replaces in-cluster RabbitMQ and MongoDB with Azure managed services.
+# All other egress is denied by 00-default-deny.yaml.
+#
+# Migration context (from migration_factory.md §3.3):
+#   RabbitMQ  → Azure Service Bus (AMQP 1.0 over TLS, port 5671)
+#   MongoDB   → Azure Cosmos DB for MongoDB API (HTTPS 443)
+#   Redis     → Azure Cache for Redis (TLS 6380, private endpoint)
+#   OpenAI    → Azure OpenAI endpoint (HTTPS 443) — ai-service only
+#
+# ACR pull traffic uses AKS managed identity at node level; pod-level policy
+# not needed unless using image pull secrets per pod.
+
+# ── order-service: Service Bus Send ──────────────────────────────────────────
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: order-service-egress
+  namespace: aks-store-demo
+spec:
+  endpointSelector:
+    matchLabels:
+      app: order-service
+  egress:
+    # Azure Service Bus (AMQP over TLS)
+    - toFQDNs:
+        - matchPattern: "aksmigrationlab-sb.servicebus.windows.net"
+      toPorts:
+        - ports:
+            - port: "5671"
+              protocol: TCP
+    # Azure Monitor / OTLP (observability)
+    - toFQDNs:
+        - matchPattern: "*.monitor.azure.com"
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+
+---
+# ── makeline-service: Service Bus Receive + Cosmos DB ────────────────────────
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: makeline-service-egress
+  namespace: aks-store-demo
+spec:
+  endpointSelector:
+    matchLabels:
+      app: makeline-service
+  egress:
+    # Azure Service Bus (AMQP over TLS — consume orders queue)
+    - toFQDNs:
+        - matchPattern: "aksmigrationlab-sb.servicebus.windows.net"
+      toPorts:
+        - ports:
+            - port: "5671"
+              protocol: TCP
+    # Cosmos DB for MongoDB API (private endpoint DNS)
+    - toFQDNs:
+        - matchPattern: "aksmigrationlab-cosmos.documents.azure.com"
+        - matchPattern: "aksmigrationlab-cosmos.mongo.cosmos.azure.com"
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+            - port: "10255"     # Cosmos DB MongoDB wire protocol
+              protocol: TCP
+
+---
+# ── product-service: Azure Cache for Redis (private endpoint) ─────────────────
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: product-service-egress
+  namespace: aks-store-demo
+spec:
+  endpointSelector:
+    matchLabels:
+      app: product-service
+  egress:
+    # Redis private endpoint (10.20.40.0/28 — pe-subnet)
+    - toCIDR:
+        - "10.20.40.0/28"
+      toPorts:
+        - ports:
+            - port: "6380"      # TLS Redis port
+              protocol: TCP
+
+---
+# ── ai-service: Azure OpenAI endpoint ────────────────────────────────────────
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: ai-service-egress
+  namespace: aks-store-demo
+spec:
+  endpointSelector:
+    matchLabels:
+      app: ai-service
+  egress:
+    - toFQDNs:
+        - matchPattern: "*.openai.azure.com"
+        - matchPattern: "*.cognitiveservices.azure.com"
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+
+---
+# ── Negative test: blocked egress (validates default-deny is working) ─────────
+# Expected: curl from any pod to blocked.exdomain.com:443 → connection timeout
+# Test command: kubectl exec -n aks-store-demo deploy/store-front -- \
+#   curl -sv --max-time 5 https://blocked.exdomain.com

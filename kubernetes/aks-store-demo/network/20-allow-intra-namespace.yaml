@@ -1,0 +1,176 @@
+# Intra-namespace traffic — allows the service-to-service edges discovered in dependency mapping.
+#
+# Allowed call graph (from migration_factory.md §3.2):
+#   store-front  → order-service:3000
+#   store-front  → product-service:3002
+#   store-admin  → product-service:3002
+#   store-admin  → makeline-service:3001
+#   makeline-service → order-service:3000   (order status polling)
+#
+# Each policy is directional: the source gets an Egress rule, the target gets an Ingress rule.
+
+# ── store-front egress to order-service ──────────────────────────────────────
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-store-front-to-order-service
+  namespace: aks-store-demo
+spec:
+  podSelector:
+    matchLabels:
+      app: store-front
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: order-service
+      ports:
+        - port: 3000
+          protocol: TCP
+---
+# ── store-front egress to product-service ─────────────────────────────────────
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-store-front-to-product-service
+  namespace: aks-store-demo
+spec:
+  podSelector:
+    matchLabels:
+      app: store-front
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: product-service
+      ports:
+        - port: 3002
+          protocol: TCP
+---
+# ── store-admin egress to product-service ─────────────────────────────────────
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-store-admin-to-product-service
+  namespace: aks-store-demo
+spec:
+  podSelector:
+    matchLabels:
+      app: store-admin
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: product-service
+      ports:
+        - port: 3002
+          protocol: TCP
+---
+# ── store-admin egress to makeline-service ────────────────────────────────────
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-store-admin-to-makeline-service
+  namespace: aks-store-demo
+spec:
+  podSelector:
+    matchLabels:
+      app: store-admin
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: makeline-service
+      ports:
+        - port: 3001
+          protocol: TCP
+---
+# ── makeline-service egress to order-service ──────────────────────────────────
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-makeline-to-order-service
+  namespace: aks-store-demo
+spec:
+  podSelector:
+    matchLabels:
+      app: makeline-service
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: order-service
+      ports:
+        - port: 3000
+          protocol: TCP
+---
+# ── product-service ingress (accepts from store-front and store-admin) ─────────
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-to-product-service
+  namespace: aks-store-demo
+spec:
+  podSelector:
+    matchLabels:
+      app: product-service
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: store-front
+        - podSelector:
+            matchLabels:
+              app: store-admin
+      ports:
+        - port: 3002
+          protocol: TCP
+---
+# ── order-service ingress (accepts from store-front and makeline-service) ──────
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-to-order-service
+  namespace: aks-store-demo
+spec:
+  podSelector:
+    matchLabels:
+      app: order-service
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: store-front
+        - podSelector:
+            matchLabels:
+              app: makeline-service
+      ports:
+        - port: 3000
+          protocol: TCP
+---
+# ── makeline-service ingress (accepts from store-admin) ───────────────────────
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-to-makeline-service
+  namespace: aks-store-demo
+spec:
+  podSelector:
+    matchLabels:
+      app: makeline-service
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: store-admin
+      ports:
+        - port: 3001
+          protocol: TCP

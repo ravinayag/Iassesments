@@ -1,0 +1,96 @@
+# Base defaults. Overlays (values-*.yaml) override per environment.
+replicaCount: 2
+
+image:
+  repository: registry.onprem.local/petclinic   # overridden to ACR in AKS overlays
+  tag: "1.0.0"
+  pullPolicy: IfNotPresent
+imagePullSecrets: []                            # e.g. [{name: harbor-pull}] on-prem
+
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}        # AKS: azure.workload.identity/client-id: <uuid>
+
+podAnnotations: {}
+podLabels:
+  azure.workload.identity/use: "false"          # "true" in AKS overlays
+
+# Pod & container hardening (matches distroless nonroot UID 65532)
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 8080
+
+# Non-secret app config -> ConfigMap
+config:
+  SPRING_PROFILES_ACTIVE: "mysql"
+  PARTNER_BILLING_URL: "https://partner-api.aksmigrationlab.com/v1/billing"
+  MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"
+  MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: "health,info"
+
+# Database wiring. URL/username are non-secret (ConfigMap); password is by
+# reference only — NEVER committed. createSecret=true is dev/onprem convenience.
+db:
+  url: "jdbc:mysql://mysql.petclinic.svc.cluster.local:3306/petclinic"
+  username: "petclinic"
+  createSecret: false          # AKS overlays: false + existingSecret from Key Vault CSI
+  existingSecret: "petclinic-db-secret"
+  secretKey: "DB_PASSWORD"
+  password: ""                 # only used if createSecret=true (set via --set, not file)
+
+ingress:
+  enabled: true
+  className: "nginx"
+  annotations: {}
+  host: "petclinic.onprem.local"
+  tls:
+    enabled: true
+    secretName: "petclinic-tls"
+
+resources:
+  requests:
+    cpu: "250m"
+    memory: "512Mi"
+  limits:
+    cpu: "1"
+    memory: "1Gi"
+
+probes:
+  startup:   { path: /actuator/health/readiness, failureThreshold: 30, periodSeconds: 5 }
+  liveness:  { path: /actuator/health/liveness,  initialDelaySeconds: 0, periodSeconds: 10 }
+  readiness: { path: /actuator/health/readiness, initialDelaySeconds: 0, periodSeconds: 10 }
+
+# Rollback-friendly rollout
+strategy:
+  type: RollingUpdate
+  maxSurge: 1
+  maxUnavailable: 0
+revisionHistoryLimit: 5
+
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 5
+  targetCPUUtilizationPercentage: 70
+  targetMemoryUtilizationPercentage: 80
+
+pdb:
+  enabled: true
+  minAvailable: 1

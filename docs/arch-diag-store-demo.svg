@@ -1,0 +1,244 @@
+<svg viewBox="0 0 960 680" xmlns="http://www.w3.org/2000/svg" role="img" font-family="system-ui, -apple-system, sans-serif" font-size="11">
+  <title>AKS Store Demo Target Architecture</title>
+  <desc>Architecture diagram showing AKS cluster with 6 microservices, Azure managed services (Service Bus, Cosmos DB, Redis, Azure OpenAI), VNet with private endpoints, NGINX ingress, and external traffic flows.</desc>
+
+  <!-- Background -->
+  <rect width="960" height="680" fill="#f8f9fa" rx="8"/>
+
+  <!-- Title -->
+  <text x="480" y="28" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a2e">AKS Store Demo — Target Architecture (Wave 2)</text>
+  <text x="480" y="44" text-anchor="middle" font-size="10" fill="#6b7280">Rancher/K3s → AKS migration · Azure Service Bus · Cosmos DB · Redis · Azure OpenAI</text>
+
+  <!-- AZURE BOUNDARY -->
+  <rect x="12" y="56" width="936" height="612" rx="10" fill="none" stroke="#0078d4" stroke-width="1.5" stroke-dasharray="6,3"/>
+  <text x="26" y="72" font-size="10" font-weight="600" fill="#0078d4">Microsoft Azure — aksmigrationlab subscription</text>
+
+  <!-- VNET -->
+  <rect x="24" y="80" width="620" height="576" rx="8" fill="#eef6ff" stroke="#3b9de8" stroke-width="1.2"/>
+  <text x="36" y="97" font-size="10" font-weight="600" fill="#1967c5">VNet 10.20.0.0/16</text>
+
+  <!-- Azure Firewall subnet -->
+  <rect x="36" y="104" width="180" height="44" rx="5" fill="#fff8e1" stroke="#f59e0b" stroke-width="1"/>
+  <text x="46" y="120" font-size="9" font-weight="600" fill="#b45309">Azure Firewall</text>
+  <text x="46" y="133" font-size="9" fill="#78350f">AzureFirewallSubnet 10.20.1.0/26</text>
+  <text x="46" y="143" font-size="8" fill="#92400e">FQDN allowlist · UDR egress</text>
+
+  <!-- AKS CLUSTER -->
+  <rect x="36" y="156" width="596" height="388" rx="8" fill="#f0f7ff" stroke="#2563eb" stroke-width="1.5"/>
+  <text x="48" y="173" font-size="10" font-weight="600" fill="#1d4ed8">AKS Cluster — aksmigrationlab-prod-aks (private API server)</text>
+
+  <!-- System pool -->
+  <rect x="48" y="180" width="116" height="52" rx="5" fill="#dbeafe" stroke="#93c5fd" stroke-width="1"/>
+  <text x="106" y="198" text-anchor="middle" font-size="9" font-weight="600" fill="#1e40af">System Pool</text>
+  <text x="106" y="210" text-anchor="middle" font-size="8" fill="#3b82f6">Standard_D2s_v3</text>
+  <text x="106" y="222" text-anchor="middle" font-size="8" fill="#3b82f6">kube-system · cilium</text>
+
+  <!-- NGINX Ingress -->
+  <rect x="174" y="180" width="116" height="52" rx="5" fill="#d1fae5" stroke="#6ee7b7" stroke-width="1"/>
+  <text x="232" y="198" text-anchor="middle" font-size="9" font-weight="600" fill="#065f46">NGINX Ingress</text>
+  <text x="232" y="210" text-anchor="middle" font-size="8" fill="#047857">store.aksmigrationlab.com</text>
+  <text x="232" y="222" text-anchor="middle" font-size="8" fill="#047857">store-admin (VPN only)</text>
+
+  <!-- storeapp node pool -->
+  <rect x="48" y="244" width="572" height="288" rx="6" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.2" stroke-dasharray="4,2"/>
+  <text x="60" y="260" font-size="9" font-weight="600" fill="#1d4ed8">storeapp node pool  (workload=store-demo · Standard_D4s_v3 · taint: storeapp=true:NoSchedule)</text>
+
+  <!-- aks-store-demo namespace -->
+  <rect x="60" y="268" width="548" height="256" rx="5" fill="white" stroke="#6366f1" stroke-width="1.2"/>
+  <text x="72" y="283" font-size="9" font-weight="600" fill="#4f46e5">namespace: aks-store-demo  (PSA restricted · CiliumNetworkPolicy default-deny)</text>
+
+  <!-- store-front -->
+  <rect x="72" y="290" width="110" height="56" rx="4" fill="#fef9c3" stroke="#fbbf24" stroke-width="1"/>
+  <text x="127" y="307" text-anchor="middle" font-size="9" font-weight="700" fill="#92400e">store-front</text>
+  <text x="127" y="319" text-anchor="middle" font-size="8" fill="#78350f">Vue.js / Node</text>
+  <text x="127" y="331" text-anchor="middle" font-size="8" fill="#78350f">nginx-unprivileged</text>
+  <text x="127" y="342" text-anchor="middle" font-size="8" fill="#6b7280">:8080  UID 101</text>
+
+  <!-- store-admin -->
+  <rect x="194" y="290" width="110" height="56" rx="4" fill="#fef9c3" stroke="#fbbf24" stroke-width="1"/>
+  <text x="249" y="307" text-anchor="middle" font-size="9" font-weight="700" fill="#92400e">store-admin</text>
+  <text x="249" y="319" text-anchor="middle" font-size="8" fill="#78350f">Vue.js / Node</text>
+  <text x="249" y="331" text-anchor="middle" font-size="8" fill="#78350f">nginx-unprivileged</text>
+  <text x="249" y="342" text-anchor="middle" font-size="8" fill="#6b7280">:8081  UID 101</text>
+
+  <!-- order-service -->
+  <rect x="316" y="290" width="110" height="56" rx="4" fill="#dcfce7" stroke="#86efac" stroke-width="1"/>
+  <text x="371" y="307" text-anchor="middle" font-size="9" font-weight="700" fill="#166534">order-service</text>
+  <text x="371" y="319" text-anchor="middle" font-size="8" fill="#15803d">Node.js</text>
+  <text x="371" y="331" text-anchor="middle" font-size="8" fill="#15803d">node:alpine runner</text>
+  <text x="371" y="342" text-anchor="middle" font-size="8" fill="#6b7280">:3000  UID 1000</text>
+
+  <!-- product-service -->
+  <rect x="438" y="290" width="110" height="56" rx="4" fill="#fce7f3" stroke="#f9a8d4" stroke-width="1"/>
+  <text x="493" y="307" text-anchor="middle" font-size="9" font-weight="700" fill="#9d174d">product-service</text>
+  <text x="493" y="319" text-anchor="middle" font-size="8" fill="#be185d">Rust  (musl static)</text>
+  <text x="493" y="331" text-anchor="middle" font-size="8" fill="#be185d">distroless/static</text>
+  <text x="493" y="342" text-anchor="middle" font-size="8" fill="#6b7280">:3002  UID 65532</text>
+
+  <!-- makeline-service -->
+  <rect x="194" y="362" width="126" height="56" rx="4" fill="#e0e7ff" stroke="#a5b4fc" stroke-width="1"/>
+  <text x="257" y="379" text-anchor="middle" font-size="9" font-weight="700" fill="#3730a3">makeline-service</text>
+  <text x="257" y="391" text-anchor="middle" font-size="8" fill="#4338ca">Go  (CGO_ENABLED=0)</text>
+  <text x="257" y="403" text-anchor="middle" font-size="8" fill="#4338ca">distroless/static</text>
+  <text x="257" y="414" text-anchor="middle" font-size="8" fill="#6b7280">:3001  UID 65532</text>
+
+  <!-- ai-service -->
+  <rect x="340" y="362" width="126" height="56" rx="4" fill="#f3e8ff" stroke="#d8b4fe" stroke-width="1"/>
+  <text x="403" y="379" text-anchor="middle" font-size="9" font-weight="700" fill="#6b21a8">ai-service</text>
+  <text x="403" y="391" text-anchor="middle" font-size="8" fill="#7e22ce">Python + uvicorn</text>
+  <text x="403" y="403" text-anchor="middle" font-size="8" fill="#7e22ce">venv · appuser</text>
+  <text x="403" y="414" text-anchor="middle" font-size="8" fill="#6b7280">:5001  UID 1000</text>
+
+  <!-- Workload Identity badge -->
+  <text x="490" y="390" font-size="8" fill="#4f46e5">Workload Identity</text>
+  <text x="490" y="402" font-size="8" fill="#4f46e5">per-service UAMI</text>
+  <text x="490" y="414" font-size="8" fill="#4f46e5">HPA + PDB on all</text>
+
+  <!-- Cilium/Hubble/Tetragon banner -->
+  <rect x="60" y="432" width="548" height="20" rx="3" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="0.8"/>
+  <text x="334" y="445" text-anchor="middle" font-size="8" fill="#475569">Cilium CNI (overlay) · Hubble flow observability · Tetragon eBPF runtime security  |  pod CIDR 10.244.0.0/16</text>
+
+  <!-- PE SUBNET -->
+  <rect x="36" y="556" width="596" height="88" rx="5" fill="#fff0f0" stroke="#fca5a5" stroke-width="1"/>
+  <text x="48" y="572" font-size="9" font-weight="600" fill="#991b1b">Private Endpoint Subnet  10.20.40.0/28</text>
+
+  <!-- Cosmos PE -->
+  <rect x="48" y="578" width="130" height="58" rx="4" fill="white" stroke="#f87171" stroke-width="1"/>
+  <text x="113" y="595" text-anchor="middle" font-size="9" font-weight="600" fill="#7f1d1d">Cosmos DB PE</text>
+  <text x="113" y="607" text-anchor="middle" font-size="8" fill="#991b1b">privatelink.documents</text>
+  <text x="113" y="618" text-anchor="middle" font-size="8" fill="#991b1b">.azure.com</text>
+  <text x="113" y="629" text-anchor="middle" font-size="8" fill="#6b7280">port 10255 / 443</text>
+
+  <!-- Redis PE -->
+  <rect x="192" y="578" width="130" height="58" rx="4" fill="white" stroke="#f87171" stroke-width="1"/>
+  <text x="257" y="595" text-anchor="middle" font-size="9" font-weight="600" fill="#7f1d1d">Redis Cache PE</text>
+  <text x="257" y="607" text-anchor="middle" font-size="8" fill="#991b1b">privatelink.redis</text>
+  <text x="257" y="618" text-anchor="middle" font-size="8" fill="#991b1b">.cache.windows.net</text>
+  <text x="257" y="629" text-anchor="middle" font-size="8" fill="#6b7280">TLS port 6380</text>
+
+  <!-- Service Bus PE -->
+  <rect x="336" y="578" width="148" height="58" rx="4" fill="white" stroke="#f87171" stroke-width="1"/>
+  <text x="410" y="595" text-anchor="middle" font-size="9" font-weight="600" fill="#7f1d1d">Service Bus</text>
+  <text x="410" y="607" text-anchor="middle" font-size="8" fill="#991b1b">*.servicebus.windows.net</text>
+  <text x="410" y="618" text-anchor="middle" font-size="8" fill="#991b1b">AMQP-over-TLS port 5671</text>
+  <text x="410" y="629" text-anchor="middle" font-size="8" fill="#6b7280">local_auth_enabled: false</text>
+
+  <!-- MySQL PE (Wave 1) -->
+  <rect x="498" y="578" width="126" height="58" rx="4" fill="white" stroke="#f87171" stroke-width="1"/>
+  <text x="561" y="595" text-anchor="middle" font-size="9" font-weight="600" fill="#7f1d1d">MySQL PE (W1)</text>
+  <text x="561" y="607" text-anchor="middle" font-size="8" fill="#991b1b">privatelink.mysql</text>
+  <text x="561" y="618" text-anchor="middle" font-size="8" fill="#991b1b">.database.azure.com</text>
+  <text x="561" y="629" text-anchor="middle" font-size="8" fill="#6b7280">port 3306 (petclinic)</text>
+
+  <!-- AZURE MANAGED SERVICES (right column) -->
+  <rect x="660" y="80" width="276" height="556" rx="8" fill="#f9f9ff" stroke="#8b5cf6" stroke-width="1.2"/>
+  <text x="672" y="97" font-size="10" font-weight="600" fill="#6d28d9">Azure Managed Services</text>
+
+  <!-- ACR -->
+  <rect x="672" y="104" width="252" height="48" rx="4" fill="#ede9fe" stroke="#c4b5fd" stroke-width="1"/>
+  <text x="798" y="122" text-anchor="middle" font-size="9" font-weight="600" fill="#4c1d95">Azure Container Registry</text>
+  <text x="798" y="134" text-anchor="middle" font-size="8" fill="#5b21b6">aksmigrationlab.azurecr.io</text>
+  <text x="798" y="146" text-anchor="middle" font-size="8" fill="#6b7280">Trivy-scanned · SHA-tagged images</text>
+
+  <!-- Key Vault -->
+  <rect x="672" y="162" width="252" height="48" rx="4" fill="#ede9fe" stroke="#c4b5fd" stroke-width="1"/>
+  <text x="798" y="180" text-anchor="middle" font-size="9" font-weight="600" fill="#4c1d95">Azure Key Vault</text>
+  <text x="798" y="192" text-anchor="middle" font-size="8" fill="#5b21b6">Secret Store CSI driver</text>
+  <text x="798" y="204" text-anchor="middle" font-size="8" fill="#6b7280">redis-primary-key · SB connection</text>
+
+  <!-- Service Bus -->
+  <rect x="672" y="220" width="252" height="60" rx="4" fill="#fff7ed" stroke="#fdba74" stroke-width="1"/>
+  <text x="798" y="238" text-anchor="middle" font-size="9" font-weight="600" fill="#7c2d12">Azure Service Bus</text>
+  <text x="798" y="250" text-anchor="middle" font-size="8" fill="#9a3412">Standard tier · queue: orders</text>
+  <text x="798" y="262" text-anchor="middle" font-size="8" fill="#9a3412">max_delivery_count: 5  dead-letter enabled</text>
+  <text x="798" y="272" text-anchor="middle" font-size="8" fill="#6b7280">order-svc ENQUEUE / makeline DEQUEUE</text>
+
+  <!-- Cosmos DB -->
+  <rect x="672" y="290" width="252" height="60" rx="4" fill="#fff7ed" stroke="#fdba74" stroke-width="1"/>
+  <text x="798" y="308" text-anchor="middle" font-size="9" font-weight="600" fill="#7c2d12">Cosmos DB (MongoDB API)</text>
+  <text x="798" y="320" text-anchor="middle" font-size="8" fill="#9a3412">Serverless · MongoDB wire protocol</text>
+  <text x="798" y="332" text-anchor="middle" font-size="8" fill="#9a3412">public_network_access_enabled: false</text>
+  <text x="798" y="342" text-anchor="middle" font-size="8" fill="#6b7280">makeline-service WRITE fulfilled orders</text>
+
+  <!-- Redis -->
+  <rect x="672" y="360" width="252" height="60" rx="4" fill="#fff7ed" stroke="#fdba74" stroke-width="1"/>
+  <text x="798" y="378" text-anchor="middle" font-size="9" font-weight="600" fill="#7c2d12">Azure Cache for Redis</text>
+  <text x="798" y="390" text-anchor="middle" font-size="8" fill="#9a3412">Standard (prod) · TLS-only port 6380</text>
+  <text x="798" y="402" text-anchor="middle" font-size="8" fill="#9a3412">public_network_access_enabled: false</text>
+  <text x="798" y="412" text-anchor="middle" font-size="8" fill="#6b7280">product-service GET/SET product cache</text>
+
+  <!-- Azure OpenAI -->
+  <rect x="672" y="430" width="252" height="48" rx="4" fill="#f0fdf4" stroke="#86efac" stroke-width="1"/>
+  <text x="798" y="448" text-anchor="middle" font-size="9" font-weight="600" fill="#14532d">Azure OpenAI</text>
+  <text x="798" y="460" text-anchor="middle" font-size="8" fill="#15803d">*.openai.azure.com · prod only</text>
+  <text x="798" y="472" text-anchor="middle" font-size="8" fill="#6b7280">ai-service workload identity auth</text>
+
+  <!-- Azure Monitor -->
+  <rect x="672" y="488" width="252" height="48" rx="4" fill="#ede9fe" stroke="#c4b5fd" stroke-width="1"/>
+  <text x="798" y="506" text-anchor="middle" font-size="9" font-weight="600" fill="#4c1d95">Azure Monitor + Grafana</text>
+  <text x="798" y="518" text-anchor="middle" font-size="8" fill="#5b21b6">Managed Prometheus · Container Insights</text>
+  <text x="798" y="530" text-anchor="middle" font-size="8" fill="#6b7280">Hubble flows · Tetragon eBPF events</text>
+
+  <!-- MySQL Wave 1 -->
+  <rect x="672" y="546" width="252" height="48" rx="4" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1"/>
+  <text x="798" y="564" text-anchor="middle" font-size="9" font-weight="600" fill="#334155">Azure MySQL Flexible (Wave 1)</text>
+  <text x="798" y="576" text-anchor="middle" font-size="8" fill="#475569">petclinic only · PITR backups</text>
+  <text x="798" y="588" text-anchor="middle" font-size="8" fill="#6b7280">private endpoint snet-mysql-pe</text>
+
+  <!-- INTERNET -->
+  <rect x="860" y="150" width="88" height="56" rx="5" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1"/>
+  <text x="904" y="171" text-anchor="middle" font-size="9" font-weight="600" fill="#334155">Internet</text>
+  <text x="904" y="183" text-anchor="middle" font-size="8" fill="#475569">store shoppers</text>
+  <text x="904" y="195" text-anchor="middle" font-size="8" fill="#475569">VPN admins</text>
+
+  <!-- TRAFFIC ARROWS -->
+  <defs>
+    <marker id="arrowBlue" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+      <path d="M0,0 L0,6 L6,3 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arrowGreen" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+      <path d="M0,0 L0,6 L6,3 z" fill="#047857"/>
+    </marker>
+    <marker id="arrowGray" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+      <path d="M0,0 L0,6 L6,3 z" fill="#6b7280"/>
+    </marker>
+    <marker id="arrowOrange" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+      <path d="M0,0 L0,6 L6,3 z" fill="#ea580c"/>
+    </marker>
+    <marker id="arrowRed" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+      <path d="M0,0 L0,6 L6,3 z" fill="#dc2626"/>
+    </marker>
+    <marker id="arrowPink" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+      <path d="M0,0 L0,6 L6,3 z" fill="#be185d"/>
+    </marker>
+    <marker id="arrowPurple" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+      <path d="M0,0 L0,6 L6,3 z" fill="#6d28d9"/>
+    </marker>
+  </defs>
+
+  <line x1="860" y1="178" x2="290" y2="206" stroke="#2563eb" stroke-width="1.5" stroke-dasharray="5,3" marker-end="url(#arrowBlue)"/>
+  <text x="560" y="170" font-size="8" fill="#2563eb" text-anchor="middle">HTTPS :443</text>
+
+  <line x1="232" y1="232" x2="150" y2="290" stroke="#047857" stroke-width="1.2" marker-end="url(#arrowGreen)"/>
+  <line x1="250" y1="232" x2="250" y2="290" stroke="#047857" stroke-width="1.2" marker-end="url(#arrowGreen)"/>
+
+  <line x1="182" y1="318" x2="316" y2="318" stroke="#6b7280" stroke-width="1" marker-end="url(#arrowGray)"/>
+  <text x="249" y="312" text-anchor="middle" font-size="7" fill="#6b7280">HTTP</text>
+
+  <line x1="182" y1="330" x2="438" y2="320" stroke="#6b7280" stroke-width="1" marker-end="url(#arrowGray)"/>
+
+  <line x1="426" y1="318" x2="672" y2="268" stroke="#ea580c" stroke-width="1.5" stroke-dasharray="4,2" marker-end="url(#arrowOrange)"/>
+  <text x="568" y="285" font-size="8" fill="#ea580c">AMQP ENQUEUE :5671</text>
+
+  <line x1="672" y1="275" x2="320" y2="390" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="4,2" marker-end="url(#arrowRed)"/>
+  <text x="488" y="306" font-size="8" fill="#dc2626">AMQP DEQUEUE</text>
+
+  <line x1="320" y1="400" x2="672" y2="335" stroke="#9a3412" stroke-width="1" marker-end="url(#arrowOrange)"/>
+  <text x="498" y="360" font-size="8" fill="#9a3412">MongoDB :10255</text>
+
+  <line x1="548" y1="340" x2="672" y2="395" stroke="#be185d" stroke-width="1" marker-end="url(#arrowPink)"/>
+  <text x="622" y="355" font-size="8" fill="#be185d">Redis :6380</text>
+
+  <line x1="466" y1="400" x2="672" y2="460" stroke="#6d28d9" stroke-width="1" stroke-dasharray="3,2" marker-end="url(#arrowPurple)"/>
+  <text x="568" y="432" font-size="8" fill="#6d28d9">HTTPS :443</text>
+</svg>
